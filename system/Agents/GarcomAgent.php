@@ -16,7 +16,7 @@ class GarcomAgent extends BaseAgent {
                 'function' => [
                     'name' => 'ver_mesas_ativas',
                     'description' => 'Lista todas as mesas e comandas que estão abertas/pendentes no restaurante no momento.',
-                    'parameters' => ['type' => 'object', 'properties' => []]
+                    'parameters' => ['type' => 'object', 'properties' => (object)[]]
                 ]
             ],
             [
@@ -24,7 +24,7 @@ class GarcomAgent extends BaseAgent {
                 'function' => [
                     'name' => 'listar_pedidos',
                     'description' => 'Lista todos os pedidos recentes, abertos ou fechados.',
-                    'parameters' => ['type' => 'object', 'properties' => []]
+                    'parameters' => ['type' => 'object', 'properties' => (object)[]]
                 ]
             ],
             [
@@ -159,6 +159,7 @@ class GarcomAgent extends BaseAgent {
         }
         
         $legacyService = new \System\OpenAIService();
+        $legacyService->setIgnoreStock($this->ignoreStock);
         $args['tenant_id'] = $this->tenantId;
         $args['filial_id'] = $this->filialId;
         

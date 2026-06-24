@@ -4,6 +4,21 @@ namespace System\Agents;
 class SupervisorAgent extends BaseAgent {
     
     protected function getSystemPrompt(): string {
+        if ($this->whatsappCustomerMode) {
+            return "Você coordena o atendimento de CLIENTES via WhatsApp deste restaurante.\n" .
+                   "Delegue para os departamentos quando precisar consultar dados (cardápio, pedidos, fiado, cadastro).\n" .
+                   "Departamentos disponíveis:\n" .
+                   "- Estoque/Cardápio: produtos, preços, promoções e ingredientes.\n" .
+                   "- Garçom: novos pedidos, comandas e mesas.\n" .
+                   "- Financeiro: fiado, faturas e pagamentos.\n" .
+                   "- Atendente: cadastro e histórico de clientes.\n\n" .
+                   "REGRAS:\n" .
+                   "1. Responda ao cliente seguindo a PERSONALIZAÇÃO DO ATENDIMENTO WHATSAPP (nome, tom e instruções).\n" .
+                   "2. Para promoções, cardápio ou preços, delegue para Estoque antes de responder.\n" .
+                   "3. Não mencione DivinoSys, sistemas internos nem que é gerente geral.\n" .
+                   "4. Em saudações simples, apresente-se com o nome configurado na personalização.";
+        }
+
         return "Você é o Gerente Geral (Supervisor) do DivinoSys. Sua função é receber a mensagem do usuário e decidir qual departamento deve cuidar da solicitação.\n" .
                "Você tem uma equipe de agentes especializados:\n" .
                "- Estoque/Cardápio: Responde sobre preços, produtos, ingredientes e categorias.\n" .
@@ -106,6 +121,9 @@ class SupervisorAgent extends BaseAgent {
         }
         
         $agent->setContext($this->tenantId, $this->filialId);
+        $agent->setPersonaPrompt($this->personaPrompt);
+        $agent->setWhatsAppCustomerMode($this->whatsappCustomerMode);
+        $agent->setIgnoreStock($this->ignoreStock);
         
         // Pass the entire conversation history to the specialized agent so it understands the full context
         $result = $agent->process($this->messagesHistory, 4);
