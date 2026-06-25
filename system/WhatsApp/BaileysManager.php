@@ -169,7 +169,7 @@ class BaileysManager {
         );
 
         if (!$instance) {
-            throw new \Exception('Instância não encontrada');
+            throw new \Exception('Inst??ncia n??o encontrada');
         }
 
         $tenant = $this->db->fetch("SELECT nome FROM tenants WHERE id = ?", [$tenantId]);
@@ -215,7 +215,7 @@ class BaileysManager {
         );
 
         if (!$instance) {
-            throw new \Exception('Instância não encontrada');
+            throw new \Exception('Inst??ncia n??o encontrada');
         }
 
         $tenant = $this->db->fetch("SELECT nome FROM tenants WHERE id = ?", [$tenantId]);

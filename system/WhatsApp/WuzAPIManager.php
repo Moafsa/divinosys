@@ -698,7 +698,7 @@ class WuzAPIManager
     }
 
     /**
-     * Registra webhook na memória da WuzAPI (necessário além do campo users.webhook no banco).
+     * Registra webhook na mem??ria da WuzAPI (necess??rio al??m do campo users.webhook no banco).
      */
     public function setWebhook(string $token, string $webhookUrl): array
     {
@@ -732,20 +732,20 @@ class WuzAPIManager
     {
         $webhookUrl = $webhookUrl ?: ($_ENV['WEBHOOK_URL'] ?? '');
         if ($webhookUrl === '') {
-            return ['success' => false, 'message' => 'WEBHOOK_URL não configurada'];
+            return ['success' => false, 'message' => 'WEBHOOK_URL n??o configurada'];
         }
 
         return $this->setWebhook($token, $webhookUrl);
     }
 
     /**
-     * Sincroniza webhook de todas as instâncias conectadas.
+     * Sincroniza webhook de todas as inst??ncias conectadas.
      */
     public function syncAllInstanceWebhooks(?string $webhookUrl = null): array
     {
         $webhookUrl = $webhookUrl ?: ($_ENV['WEBHOOK_URL'] ?? '');
         if ($webhookUrl === '') {
-            return ['success' => false, 'message' => 'WEBHOOK_URL não configurada'];
+            return ['success' => false, 'message' => 'WEBHOOK_URL n??o configurada'];
         }
 
         $db = \System\Database::getInstance();
@@ -856,7 +856,7 @@ class WuzAPIManager
     }
     
     /**
-     * Baixa mídia de uma mensagem WhatsApp e salva em arquivo temporário.
+     * Baixa m??dia de uma mensagem WhatsApp e salva em arquivo tempor??rio.
      */
     public function downloadMediaToFile(int $instanceDbId, string $mediaType, array $mediaMessage): array
     {
@@ -869,12 +869,12 @@ class WuzAPIManager
 
         $mediaType = strtolower($mediaType);
         if (!isset($endpoints[$mediaType])) {
-            return ['success' => false, 'message' => 'Tipo de mídia não suportado: ' . $mediaType];
+            return ['success' => false, 'message' => 'Tipo de m??dia n??o suportado: ' . $mediaType];
         }
 
         $fields = $this->normalizeMediaFields($mediaMessage);
         if (empty($fields['url']) || empty($fields['mediaKey'])) {
-            return ['success' => false, 'message' => 'Metadados da mídia incompletos'];
+            return ['success' => false, 'message' => 'Metadados da m??dia incompletos'];
         }
 
         try {
@@ -885,7 +885,7 @@ class WuzAPIManager
             );
 
             if (!$instance || empty($instance['wuzapi_token'])) {
-                return ['success' => false, 'message' => 'Token da instância não encontrado'];
+                return ['success' => false, 'message' => 'Token da inst??ncia n??o encontrado'];
             }
 
             $payload = json_encode([
@@ -911,7 +911,7 @@ class WuzAPIManager
 
             $binary = base64_decode($base64, true);
             if ($binary === false) {
-                return ['success' => false, 'message' => 'Falha ao decodificar mídia'];
+                return ['success' => false, 'message' => 'Falha ao decodificar m??dia'];
             }
 
             $ext = $this->extensionFromMimetype($fields['mimetype'] ?? '', $mediaType);

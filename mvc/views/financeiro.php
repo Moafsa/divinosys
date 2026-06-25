@@ -1629,7 +1629,7 @@ $contas = $db->fetchAll(
                                     `<button class="btn btn-outline-success btn-sm" onclick="quitarPedidoFiado(${pedido.idpedido})" title="Quitar Fiado">
                                         <i class="fas fa-check me-1"></i>Quitar
                                     </button>` : 
-                                    `<button class="btn btn-outline-secondary btn-sm" disabled title="Fiado já quitado">
+                                    `<button class="btn btn-outline-secondary btn-sm" disabled title="Fiado j?? quitado">
                                         <i class="fas fa-check-circle me-1"></i>Quitado
                                     </button>`
                                 }

@@ -51,7 +51,7 @@ class OpenAIService
             $systemPrompt = "Você é a IAm, a Inteligência Artificial e o cérebro integrado diretamente ao sistema de gestão deste restaurante. ";
             $systemPrompt .= "O usuário com quem você está falando é o Dono/Administrador do sistema (sua base de dados). ";
             $systemPrompt .= $this->getAdminSystemPrompt();
-
+            
             $messages = [];
             
             // Add chat history if available
@@ -198,14 +198,46 @@ class OpenAIService
             // Provide context about the user
             $userRole = $isAdmin ? "Administrador/Dono" : "Cliente ($customerName)";
             
+            $customerPhone = $context['customer_phone'] ?? '';
+            
             // Se for cliente e tiver dívida, passar esse contexto também (para Atendente/Fiado)
             $fiadoContext = "";
-            if (!$isAdmin) {
-                $customerPhone = $context['customer_phone'] ?? '';
-                if (!empty($customerPhone)) {
-                    $clienteFiado = $this->db->fetch("SELECT id, saldo_devedor FROM clientes_fiado WHERE telefone = ? AND tenant_id = ?", [$customerPhone, $tenantId]);
-                    if ($clienteFiado && $clienteFiado['saldo_devedor'] > 0) {
-                        $fiadoContext = " (Dívida no fiado: R$ " . number_format($clienteFiado['saldo_devedor'], 2, ',', '.') . " - ID do Cliente: " . $clienteFiado['id'] . ")";
+            if (!$isAdmin && !empty($customerPhone)) {
+                $clienteFiado = $this->db->fetch("SELECT id, saldo_devedor FROM clientes_fiado WHERE telefone = ? AND tenant_id = ?", [$customerPhone, $tenantId]);
+                if ($clienteFiado && $clienteFiado['saldo_devedor'] > 0) {
+                    $fiadoContext = " (Dívida no fiado: R$ " . number_format($clienteFiado['saldo_devedor'], 2, ',', '.') . " - ID do Cliente: " . $clienteFiado['id'] . ")";
+                }
+            }
+
+            // BUSCAR HISTÓRICO DE MENSAGENS RECENTES (MÁX 20 MENSAGENS)
+            if (!empty($customerPhone)) {
+                $historyRows = $this->db->query(
+                    "SELECT message_text, metadata FROM whatsapp_messages 
+                     WHERE from_number = ? AND tenant_id = ? 
+                     ORDER BY created_at DESC LIMIT 20", 
+                    [$customerPhone, $tenantId]
+                )->fetchAll();
+                
+                if (!empty($historyRows)) {
+                    $historyRows = array_reverse($historyRows);
+                    foreach ($historyRows as $row) {
+                        $msgText = trim($row['message_text'] ?? '');
+                        if (!empty($msgText)) {
+                            $messages[] = [
+                                'role' => 'user',
+                                'content' => $msgText
+                            ];
+                        }
+                        
+                        // Resposta da IA fica no metadata
+                        $meta = json_decode($row['metadata'] ?? '{}', true);
+                        $aiResponseText = trim($meta['response'] ?? '');
+                        if (!empty($aiResponseText)) {
+                            $messages[] = [
+                                'role' => 'assistant',
+                                'content' => $aiResponseText
+                            ];
+                        }
                     }
                 }
             }
@@ -327,13 +359,13 @@ class OpenAIService
     public function analyzeImageFile(string $filePath, ?string $prompt = null): array
     {
         if (!file_exists($filePath)) {
-            return ['success' => false, 'message' => 'Arquivo de imagem não encontrado.'];
+            return ['success' => false, 'message' => 'Arquivo de imagem n??o encontrado.'];
         }
 
         try {
             $base64 = base64_encode((string) file_get_contents($filePath));
             $mimeType = mime_content_type($filePath) ?: 'image/jpeg';
-            $prompt = $prompt ?: 'Descreva esta imagem em português. Se for de produto, comanda, nota ou pagamento de restaurante, extraia nomes, quantidades e valores visíveis.';
+            $prompt = $prompt ?: 'Descreva esta imagem em portugu??s. Se for de produto, comanda, nota ou pagamento de restaurante, extraia nomes, quantidades e valores vis??veis.';
 
             $response = $this->callOpenAIVision([
                 [
@@ -350,7 +382,7 @@ class OpenAIService
 
             $text = $response['choices'][0]['message']['content'] ?? '';
             if ($text === '') {
-                return ['success' => false, 'message' => 'Análise da imagem vazia'];
+                return ['success' => false, 'message' => 'An??lise da imagem vazia'];
             }
 
             return ['success' => true, 'text' => $text];
@@ -1117,11 +1149,11 @@ class OpenAIService
             );
 
             if (!$produto) {
-                return ['success' => false, 'message' => "Produto ID {$produtoId} não encontrado no cardápio."];
+                return ['success' => false, 'message' => "Produto ID {$produtoId} n??o encontrado no card??pio."];
             }
 
             if (isset($produto['ativo']) && !$produto['ativo']) {
-                return ['success' => false, 'message' => "O produto \"{$produto['nome']}\" está indisponível no momento."];
+                return ['success' => false, 'message' => "O produto \"{$produto['nome']}\" est?? indispon??vel no momento."];
             }
 
             $estoque = (float) ($produto['estoque_atual'] ?? 0);
@@ -1129,7 +1161,7 @@ class OpenAIService
                 $disp = rtrim(rtrim(number_format($estoque, 2, ',', '.'), '0'), ',');
                 return [
                     'success' => false,
-                    'message' => "Sem estoque suficiente para \"{$produto['nome']}\" (disponível: {$disp}, pedido: {$quantidade}).",
+                    'message' => "Sem estoque suficiente para \"{$produto['nome']}\" (dispon??vel: {$disp}, pedido: {$quantidade}).",
                 ];
             }
         }
@@ -1395,7 +1427,7 @@ class OpenAIService
         if (!$cId || ($valorTotalPago <= 0 && $descontoValor <= 0)) {
             $nomeHint = trim((string)($data['nome_cliente'] ?? ''));
             if ($nomeHint !== '') {
-                return ['success' => false, 'message' => "Encontrei mais de um cliente com o nome '{$nomeHint}' ou nenhum com dívida. Use listar_pendencias_fiado e informe o cliente_id correto."];
+                return ['success' => false, 'message' => "Encontrei mais de um cliente com o nome '{$nomeHint}' ou nenhum com d??vida. Use listar_pendencias_fiado e informe o cliente_id correto."];
             }
             return ['success' => false, 'message' => "Informe o cliente_id (ou nome_cliente) e os valores pagos ou desconto."];
         }
@@ -1415,7 +1447,7 @@ class OpenAIService
         $temDividaFiado = !empty(array_filter($pedidosFiado, fn($p) => (float)$p['saldo_devedor'] > 0));
         $temDividaComanda = !empty(array_filter($pedidosComanda, fn($p) => (float)$p['saldo_devedor'] > 0));
         if ($valorTotalPago > 0 && !$temDividaFiado && !$temDividaComanda) {
-            return ['success' => false, 'message' => "O cliente {$cliente['nome']} (ID {$cId}) não possui dívidas pendentes para receber R$ " . number_format($valorTotalPago, 2, ',', '.') . "."];
+            return ['success' => false, 'message' => "O cliente {$cliente['nome']} (ID {$cId}) n??o possui d??vidas pendentes para receber R$ " . number_format($valorTotalPago, 2, ',', '.') . "."];
         }
         
         $contaCaixaId = $this->resolveContaCaixaId($tenantId, $filialId);
@@ -1558,6 +1590,10 @@ class OpenAIService
         $filialId = $this->filialId ?? $this->session->getFilialId() ?? 1;
         $nome = $data['produto_nome'] ?? '';
         
+        if ($this->ignoreStock) {
+            return ['success' => true, 'message' => 'O controle de estoque está desativado nas configurações. Todos os produtos são considerados disponíveis.'];
+        }
+
         if (empty($nome)) return ['success' => false, 'message' => 'Informe o nome do produto.'];
         
         $produtos = $this->db->fetchAll("SELECT id, nome, estoque_atual FROM produtos WHERE tenant_id = ? AND filial_id = ? AND nome ILIKE ? LIMIT 10", [$tenantId, $filialId, "%{$nome}%"]);
@@ -1581,6 +1617,10 @@ class OpenAIService
         $quantidade = $data['quantidade'] ?? null;
         $operacao = $data['operacao'] ?? 'adicionar';
         
+        if ($this->ignoreStock) {
+            return ['success' => false, 'message' => 'O controle de estoque está desativado nas configurações. Não é possível atualizar o estoque agora.'];
+        }
+
         if (empty($nome) || $quantidade === null) return ['success' => false, 'message' => 'Informe o nome do produto e a quantidade.'];
         
         $produtos = $this->db->fetchAll("SELECT id, nome, estoque_atual FROM produtos WHERE tenant_id = ? AND filial_id = ? AND nome ILIKE ? ORDER BY length(nome) ASC LIMIT 1", [$tenantId, $filialId, "%{$nome}%"]);

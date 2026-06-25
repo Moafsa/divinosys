@@ -2013,7 +2013,7 @@ if ($tenant && $filial) {
                         </label>
                     </div>
                     <small class="form-text text-muted">
-                        Desligado: a IA respeita o estoque ao informar produtos e lançar pedidos.
+                        Desligado: a IA respeita o estoque ao informar produtos e lançar pedidos.<br>
                         Ligado: ignora estoque e aceita qualquer item do cardápio.
                     </small>
                 </div>
@@ -2244,12 +2244,12 @@ if ($tenant && $filial) {
                     });
                     carregarCaixasEntrada();
                 } else {
-                    Swal.fire('Erro', data.message || 'Não foi possível atualizar', 'error');
+                    Swal.fire('Erro', data.message || 'N??o foi poss??vel atualizar', 'error');
                     carregarCaixasEntrada();
                 }
             })
             .catch(() => {
-                Swal.fire('Erro', 'Erro ao atualizar configuração de estoque', 'error');
+                Swal.fire('Erro', 'Erro ao atualizar configura????o de estoque', 'error');
                 carregarCaixasEntrada();
             });
         }
@@ -2266,13 +2266,13 @@ if ($tenant && $filial) {
             .then(response => response.json())
             .then(data => {
                 if (!data.success) {
-                    Swal.fire('Erro', data.message || 'Não foi possível carregar a configuração da IA', 'error');
+                    Swal.fire('Erro', data.message || 'N??o foi poss??vel carregar a configura????o da IA', 'error');
                     return;
                 }
 
                 const cfg = data.ai_config || {};
                 Swal.fire({
-                    title: `IA — ${instanceName}`,
+                    title: `IA ??? ${instanceName}`,
                     width: 650,
                     html: htmlCamposPromptIA('edit', cfg),
                     showCancelButton: true,
@@ -2312,7 +2312,7 @@ if ($tenant && $filial) {
                     .catch(() => Swal.fire('Erro', 'Erro ao salvar prompt da IA', 'error'));
                 });
             })
-            .catch(() => Swal.fire('Erro', 'Erro ao carregar configuração da IA', 'error'));
+            .catch(() => Swal.fire('Erro', 'Erro ao carregar configura????o da IA', 'error'));
         }
 
         function conectarCaixaEntrada(nomeCaixa, instanceId) {

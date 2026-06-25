@@ -249,7 +249,12 @@ class EstoqueAgent extends BaseAgent {
                 return ['success' => true, 'message' => 'Nenhum produto encontrado com esse nome.'];
             }
 
-            if (!$this->ignoreStock) {
+            if ($this->ignoreStock) {
+                foreach ($produtos as &$produto) {
+                    unset($produto['estoque_atual']);
+                }
+                unset($produto);
+            } else {
                 foreach ($produtos as &$produto) {
                     $estoque = (float) ($produto['estoque_atual'] ?? 0);
                     $produto['disponivel'] = $estoque > 0;

@@ -253,7 +253,7 @@ try {
         case 'obter_prompt_ia':
             $instanceId = (int) ($_POST['instance_id'] ?? $_GET['instance_id'] ?? 0);
             if ($instanceId <= 0) {
-                throw new \Exception('ID da instância inválido');
+                throw new \Exception('ID da inst??ncia inv??lido');
             }
 
             $session = \System\Session::getInstance();
@@ -265,7 +265,7 @@ try {
         case 'salvar_prompt_ia':
             $instanceId = (int) ($_POST['instance_id'] ?? 0);
             if ($instanceId <= 0) {
-                throw new \Exception('ID da instância inválido');
+                throw new \Exception('ID da inst??ncia inv??lido');
             }
 
             $session = \System\Session::getInstance();
@@ -283,7 +283,7 @@ try {
         case 'toggle_ignorar_estoque':
             $instanceId = (int) ($_POST['instance_id'] ?? 0);
             if ($instanceId <= 0) {
-                throw new \Exception('ID da instância inválido');
+                throw new \Exception('ID da inst??ncia inv??lido');
             }
 
             $ignoreStock = filter_var($_POST['ignore_stock'] ?? false, FILTER_VALIDATE_BOOLEAN);

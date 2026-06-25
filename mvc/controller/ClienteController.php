@@ -626,7 +626,7 @@ class ClienteController
             error_log("=== FIM DEBUG CLIENTE CONTROLLER ===");
             return ['success' => false, 'message' => 'Não foi possível criar ou encontrar o cliente'];
         } catch (\Exception $e) {
-            error_log("❌ Exception no ClienteController: " . $e->getMessage());
+            error_log("🔴 Exception no ClienteController: " . $e->getMessage());
             error_log("Stack trace: " . $e->getTraceAsString());
             return ['success' => false, 'message' => $e->getMessage()];
         }

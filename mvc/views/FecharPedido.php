@@ -102,13 +102,13 @@ if (!$pedido) {
     exit;
 }
 
-// Get pagamentos do pedido + quitações do fiado (sem duplicar)
+// Get pagamentos do pedido + quita????es do fiado (sem duplicar)
 $pagamentos = [];
 if ($tenant && $filial) {
     $pagamentos = $db->fetchAll(
         "SELECT * FROM pagamentos_pedido 
          WHERE pedido_id = ? AND tenant_id = ? AND filial_id = ?
-         AND (descricao IS NULL OR descricao NOT ILIKE '%quitação fiado%')
+         AND (descricao IS NULL OR descricao NOT ILIKE '%quita????o fiado%')
          ORDER BY created_at DESC",
         [$pedidoId, $tenant['id'], $filial['id']]
     );
@@ -129,7 +129,7 @@ if ($tenant && $filial) {
             'forma_pagamento' => strtoupper($pf['forma_pagamento']),
             'created_at' => $pf['created_at'],
             'nome_cliente' => $pf['nome_cliente'],
-            'descricao' => $pf['descricao'] ?: 'Quitação fiado',
+            'descricao' => $pf['descricao'] ?: 'Quita????o fiado',
         ];
     }
 
@@ -1954,6 +1954,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
                             cnpjField.value = data.cliente.cnpj;
                         }
 
+                        // Show success message inline
                         showInlineMessage(`✅ Cliente encontrado: ${data.cliente.nome}`, 'success');
                     } else {
                         showInlineMessage('ℹ️ Cliente não encontrado. Você pode cadastrar preenchendo os dados.', 'info');

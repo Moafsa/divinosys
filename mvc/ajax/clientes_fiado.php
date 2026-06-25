@@ -43,7 +43,7 @@ try {
             if (!empty($telefone)) {
                 $existenteTel = \System\FiadoClienteService::findByTelefone($db, $telefone, (int) $tenant['id']);
                 if ($existenteTel) {
-                    throw new \Exception('Já existe um cliente fiado com este telefone: ' . ($existenteTel['nome'] ?? ''));
+                    throw new \Exception('J?? existe um cliente fiado com este telefone: ' . ($existenteTel['nome'] ?? ''));
                 }
             }
 
