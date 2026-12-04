@@ -143,8 +143,11 @@ class BaileysManager {
             
             error_log("BaileysManager::getInstances - Instâncias encontradas no DB: " . count($instances));
 
-            return array_map(function($instance) {
+            require_once __DIR__ . '/ConextBotManager.php';
+            $conextbot = new ConextBotManager(); // garante as colunas novas
+            return array_map(function($instance) use ($conextbot) {
                 $aiConfig = AiPromptBuilder::normalizeConfig($instance['ai_config'] ?? null);
+                $provider = ($instance['provider'] ?? 'wuzapi') === 'conextbot' ? 'conextbot' : 'wuzapi';
                 return [
                     'id' => $instance['id'],
                     'instance_name' => $instance['instance_name'],
@@ -152,6 +155,8 @@ class BaileysManager {
                     'status' => $instance['status'] === 'connected' ? 'connected' : 'disconnected',
                     'created_at' => $instance['created_at'],
                     'ai_config' => $aiConfig,
+                    'provider' => $provider,
+                    'conextbot' => $provider === 'conextbot' ? $conextbot->dadosParaTela($instance) : null,
                 ];
             }, $instances);
 

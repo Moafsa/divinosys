@@ -14,6 +14,30 @@ abstract class BaseAgent {
     protected $orderSessionId = null;
     protected $customerName = '';
     protected $customerPhone = '';
+    protected $instanceDbId = null;
+    
+    public function setInstanceDbId(?int $instanceDbId): void
+    {
+        $this->instanceDbId = $instanceDbId;
+    }
+
+    protected function resolveInstanceDbId(): ?int
+    {
+        if ($this->instanceDbId) {
+            return $this->instanceDbId;
+        }
+
+        if (!$this->orderSessionId) {
+            return null;
+        }
+
+        $row = $this->db->fetch(
+            'SELECT instance_id FROM whatsapp_order_sessions WHERE id = ?',
+            [$this->orderSessionId]
+        );
+
+        return !empty($row['instance_id']) ? (int) $row['instance_id'] : null;
+    }
     
     public function setOrderSessionId(?int $sessionId): void
     {

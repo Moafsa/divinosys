@@ -156,6 +156,82 @@ class WhatsAppOrderSessionService
         return null;
     }
 
+    public function parseEmail(string $message): ?string
+    {
+        if (preg_match('/[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/iu', trim($message), $m)) {
+            $email = strtolower(trim($m[0]));
+            return filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : null;
+        }
+
+        return null;
+    }
+
+    public function isPromotionQuery(string $message): bool
+    {
+        $m = mb_strtolower(trim($message));
+        $keywords = ['promoção', 'promocao', 'promoções', 'promocoes', 'oferta', 'ofertas', 'desconto', 'descontos', 'em promo', 'na promo'];
+        foreach ($keywords as $kw) {
+            if (str_contains($m, $kw)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function isDeliveryFeeQuery(string $message): bool
+    {
+        $m = mb_strtolower(trim($message));
+        $keywords = [
+            'taxa de entrega', 'taxa entrega', 'valor da entrega', 'valor entrega',
+            'quanto fica a entrega', 'quanto custa a entrega', 'entregar em', 'entrega em',
+            'delivery em', 'frete', 'tele entrega',
+        ];
+        foreach ($keywords as $kw) {
+            if (str_contains($m, $kw)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function parseMenuSelection(string $message): ?int
+    {
+        $m = trim($message);
+        if (preg_match('/^(?:item\s*)?(\d{1,2})$/u', $m, $match)) {
+            $numero = (int) $match[1];
+            return $numero > 0 ? $numero : null;
+        }
+
+        return null;
+    }
+
+    public function parsePedidoIdFromMessage(string $message): ?int
+    {
+        if (preg_match('/\bpedido\s*#?\s*(\d{3,6})\b/iu', $message, $m)) {
+            return (int) $m[1];
+        }
+        if (preg_match('/\b(\d{4,6})\b/', $message, $m)) {
+            return (int) $m[1];
+        }
+
+        return null;
+    }
+
+    public function isHistoryQuery(string $message): bool
+    {
+        $m = mb_strtolower(trim($message));
+        $keywords = ['consumo', 'consumi', 'histórico', 'historico', 'ultimo pedido', 'último pedido', 'meu pedido', 'pedido #', 'pedido '];
+        foreach ($keywords as $kw) {
+            if (str_contains($m, $kw)) {
+                return true;
+            }
+        }
+
+        return $this->parsePedidoIdFromMessage($message) !== null;
+    }
+
     public function isOrderIntent(string $message): bool
     {
         $m = mb_strtolower(trim($message));
@@ -163,7 +239,7 @@ class WhatsAppOrderSessionService
             return false;
         }
 
-        $keywords = ['quero', 'pedir', 'pedido', 'manda', 'xis', 'lanche', 'combo', 'hamburg', 'bebida', 'refriger', 'coca', 'delivery', 'entrega', 'retirada', 'balcão', 'balcao'];
+        $keywords = ['quero', 'pedir', 'pedido', 'manda', 'xis', 'lanche', 'combo', 'hamburg', 'bebida', 'refriger', 'coca', 'delivery', 'entrega', 'retirada', 'balcão', 'balcao', 'consumo', 'consumi', 'histórico', 'historico', 'ultimo pedido', 'último pedido'];
         foreach ($keywords as $kw) {
             if (str_contains($m, $kw)) {
                 return true;

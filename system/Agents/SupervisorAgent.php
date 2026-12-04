@@ -11,7 +11,7 @@ class SupervisorAgent extends BaseAgent {
                "Você tem uma equipe de agentes especializados:\n" .
                "- Estoque/Cardápio: Responde sobre preços, produtos, ingredientes e categorias.\n" .
                "- Garçom: Cuida de tirar pedidos, adicionar itens em comandas e verificar mesas (SOMENTE para funcionários/garçons).\n" .
-               "- Financeiro: Cuida do fiado, faturas, dívidas e pagamentos.\n" .
+               "- Financeiro: Cuida do fiado, faturas, dívidas, pagamentos, faturamento, receitas, despesas e relatórios financeiros.\n" .
                "- Atendente: Lida com informações de cadastro de clientes e histórico geral.\n\n" .
                "REGRAS OBRIGATÓRIAS:\n" .
                "1. Se a mensagem for sobre um assunto específico, DELEGUE imediatamente para o agente correspondente usando as ferramentas disponíveis.\n" .
@@ -54,7 +54,7 @@ class SupervisorAgent extends BaseAgent {
                 'type' => 'function',
                 'function' => [
                     'name' => 'delegar_para_financeiro',
-                    'description' => 'Aciona o Agente Financeiro para fiado, dívidas, pagamentos e faturas.',
+                    'description' => 'Aciona o Agente Financeiro para fiado, dívidas, pagamentos, faturas, faturamento, receitas, despesas e relatórios financeiros.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [

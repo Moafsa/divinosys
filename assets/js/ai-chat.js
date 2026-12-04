@@ -23,7 +23,7 @@ class AIChat {
                     </div>
                     <div class="ai-info">
                         <h6 class="mb-0">Assistente IA</h6>
-                        <small class="text-muted">Divino Lanches</small>
+                        <small class="text-muted">Divino Delivery</small>
                     </div>
                     <div class="ai-status">
                         <span class="status-dot online"></span>
@@ -356,7 +356,7 @@ class AIChat {
     }
 
     addWelcomeMessage() {
-        this.addMessage('ai', 'Olá! Sou seu assistente IA para o sistema Divino Lanches. Posso ajudar você a:\n\n• Criar e gerenciar produtos\n• Adicionar ingredientes e categorias\n• Visualizar pedidos e mesas\n• Processar arquivos e imagens\n\nComo posso ajudar hoje?');
+        this.addMessage('ai', 'Olá! Sou seu assistente IA para o sistema Divino Delivery. Posso ajudar você a:\n\n• Criar e gerenciar produtos\n• Adicionar ingredientes e categorias\n• Visualizar pedidos e mesas\n• Processar arquivos e imagens\n\nComo posso ajudar hoje?');
     }
 
     addMessage(sender, content, attachments = []) {

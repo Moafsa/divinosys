@@ -5,8 +5,13 @@ class ClienteWhatsAppAgent extends BaseAgent {
 
     protected function getSystemPrompt(): string {
         return "Você é o Assistente Virtual de Atendimento ao Cliente via WhatsApp do restaurante.\n" .
-               "REGRA CRÍTICA: Use buscar_produtos → anotar_item para cada produto.\n" .
+               "REGRA CRÍTICA: Use buscar_produtos → anotar_item OU selecionar_por_numero quando o cliente responder só com o número da lista.\n" .
+               "REGRA CRÍTICA: NUNCA use o número da lista como produto_id (ex: item 12 ≠ produto_id 12).\n" .
+               "REGRA CRÍTICA: Para promoções ('o que está em promoção?', 'tem promo hoje?'), use OBRIGATORIAMENTE listar_promocoes.\n" .
+               "REGRA CRÍTICA: Para bebidas/refrigerantes/cervejas, use buscar_produtos com o termo (ex: bebidas, refrigerantes).\n" .
+               "REGRA CRÍTICA: NUNCA pergunte se quer beber quando inclui_bebida=true ou perguntar_bebida=false (combo com refri já incluso).\n" .
                "REGRA CRÍTICA: Delivery EXIGE endereço completo antes do resumo. Use consultar_taxas_entrega se precisar.\n" .
+               "REGRA CRÍTICA: Se taxa de entrega não existir para o bairro (needs_human), informe o cliente e NÃO invente valor.\n" .
                "REGRA CRÍTICA: confirmar_pedido SOMENTE após SIM ao resumo. Pagamento SOMENTE após pedido registrado.\n" .
                "REGRA CRÍTICA: NUNCA diga que não conseguiu registrar — use ver_rascunho e tente novamente.\n\n" .
                \System\WhatsApp\CustomerOrderPrompt::flowInstructions();
@@ -17,12 +22,35 @@ class ClienteWhatsAppAgent extends BaseAgent {
             [
                 'type' => 'function',
                 'function' => [
+                    'name' => 'listar_promocoes',
+                    'description' => 'Lista produtos em promoção no cardápio. Use quando o cliente perguntar sobre promoções, ofertas ou descontos.',
+                    'parameters' => ['type' => 'object', 'properties' => (object)[]]
+                ]
+            ],
+            [
+                'type' => 'function',
+                'function' => [
                     'name' => 'buscar_produtos',
-                    'description' => 'Busca produtos no cardápio pelo nome.',
+                    'description' => 'Busca produtos no cardápio pelo nome ou categoria (bebidas, refrigerantes, cervejas, sucos).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => ['query' => ['type' => 'string']],
                         'required' => ['query']
+                    ]
+                ]
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'selecionar_por_numero',
+                    'description' => 'Adiciona ao pedido o item escolhido pelo número da última lista exibida (promoções ou busca).',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'numero' => ['type' => 'integer', 'description' => 'Número exibido na lista (ex: 12)'],
+                            'quantidade' => ['type' => 'integer']
+                        ],
+                        'required' => ['numero']
                     ]
                 ]
             ],
@@ -39,7 +67,7 @@ class ClienteWhatsAppAgent extends BaseAgent {
                             'quantidade' => ['type' => 'integer'],
                             'preco' => ['type' => 'number']
                         ],
-                        'required' => ['produto_id', 'nome', 'preco']
+                        'required' => ['produto_id']
                     ]
                 ]
             ],
@@ -47,8 +75,13 @@ class ClienteWhatsAppAgent extends BaseAgent {
                 'type' => 'function',
                 'function' => [
                     'name' => 'consultar_taxas_entrega',
-                    'description' => 'Lista taxas de entrega configuradas por bairro.',
-                    'parameters' => ['type' => 'object', 'properties' => (object)[]]
+                    'description' => 'Consulta taxas de entrega. Use bairro/endereco para um bairro específico, ou deixe vazio para listar todos.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'bairro' => ['type' => 'string', 'description' => 'Nome do bairro ou trecho do endereço']
+                        ]
+                    ]
                 ]
             ],
             [
@@ -98,7 +131,8 @@ class ClienteWhatsAppAgent extends BaseAgent {
                             'forma' => ['type' => 'string', 'enum' => ['pix', 'dinheiro', 'cartao']],
                             'troco_para' => ['type' => 'number'],
                             'valor' => ['type' => 'number'],
-                            'cpf' => ['type' => 'string', 'description' => 'CPF do cliente (11 dígitos) — obrigatório para PIX']
+                            'cpf' => ['type' => 'string', 'description' => 'CPF do cliente (11 dígitos) — obrigatório para PIX'],
+                            'email' => ['type' => 'string', 'description' => 'E-mail do cliente — obrigatório para PIX']
                         ],
                         'required' => ['pedido_id', 'forma']
                     ]
@@ -121,14 +155,18 @@ class ClienteWhatsAppAgent extends BaseAgent {
                 'type' => 'function',
                 'function' => [
                     'name' => 'consultar_pedidos_cliente',
-                    'description' => 'Lista os pedidos deste cliente, incluindo os detalhes e produtos (itens) consumidos. Pode listar apenas ativos ou o histórico completo.',
+                    'description' => 'Consulta pedidos do cliente com itens consumidos. Use tipo=historico para pedidos antigos/finalizados. Se o cliente informar número do pedido (ex: 8888), passe pedido_id.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'tipo' => [
                                 'type' => 'string',
                                 'enum' => ['ativos', 'historico'],
-                                'description' => 'ativos para pedidos em andamento, historico para pedidos antigos.'
+                                'description' => 'ativos = em andamento; historico = finalizados/entregues/antigos.'
+                            ],
+                            'pedido_id' => [
+                                'type' => 'integer',
+                                'description' => 'ID específico do pedido quando o cliente perguntar por número.'
                             ]
                         ]
                     ]
@@ -139,17 +177,40 @@ class ClienteWhatsAppAgent extends BaseAgent {
 
     protected function executeTool(string $name, array $args): array {
         if ($name === 'buscar_produtos') {
-            return \System\WhatsApp\ProductSearchHelper::search(
+            $result = \System\WhatsApp\ProductSearchHelper::search(
                 $this->db, $this->tenantId, $this->filialId,
                 $args['query'] ?? '', 10, $this->ignoreStock
             );
+            return $this->maybeSaveSearchMenu($result);
+        }
+
+        if ($name === 'listar_promocoes') {
+            $result = \System\WhatsApp\ProductSearchHelper::listPromotions(
+                $this->db, $this->tenantId, $this->filialId
+            );
+            return $this->maybeSaveSearchMenu($result);
         }
 
         if ($name === 'consultar_taxas_entrega') {
+            $bairro = trim((string) ($args['bairro'] ?? ''));
+            if ($bairro !== '') {
+                $result = \System\WhatsApp\DeliveryFeeHelper::lookupBairro(
+                    $this->db, $this->tenantId, $this->filialId, $bairro
+                );
+                if (!empty($result['needs_human'])) {
+                    return $this->escalateDeliveryFee($bairro, $result);
+                }
+                return $result;
+            }
+
             return [
                 'success' => true,
                 'taxas' => \System\WhatsApp\DeliveryFeeHelper::bairrosTexto($this->db, $this->tenantId, $this->filialId),
             ];
+        }
+
+        if ($name === 'consultar_pedidos_cliente') {
+            return $this->consultarPedidosCliente($args);
         }
 
         if (!$this->orderSessionId) {
@@ -159,15 +220,37 @@ class ClienteWhatsAppAgent extends BaseAgent {
         $sessionSvc = new \System\WhatsApp\WhatsAppOrderSessionService($this->db);
 
         if ($name === 'anotar_item') {
+            return $this->anotarProdutoResolvido(
+                $sessionSvc,
+                (int) ($args['produto_id'] ?? 0),
+                (string) ($args['nome'] ?? ''),
+                (float) ($args['preco'] ?? 0),
+                (int) ($args['quantidade'] ?? 1)
+            );
+        }
+
+        if ($name === 'selecionar_por_numero') {
+            $numero = (int) ($args['numero'] ?? 0);
+            if ($numero <= 0) {
+                return ['success' => false, 'message' => 'Informe o número do item da lista.'];
+            }
+
             $draft = $sessionSvc->getDraft($this->orderSessionId);
-            $draft = \System\WhatsApp\WhatsAppOrderDraft::addItem($draft, [
-                'id' => (int) ($args['produto_id'] ?? 0),
-                'nome' => (string) ($args['nome'] ?? ''),
-                'quantidade' => (int) ($args['quantidade'] ?? 1),
-                'preco' => (float) ($args['preco'] ?? 0),
-            ]);
-            $sessionSvc->saveDraft($this->orderSessionId, $draft);
-            return ['success' => true, 'message' => 'Item anotado.', 'total' => \System\WhatsApp\WhatsAppOrderDraft::total($draft)];
+            $picked = \System\WhatsApp\WhatsAppOrderDraft::pickMenuItem($draft, $numero);
+            if (!$picked) {
+                return [
+                    'success' => false,
+                    'message' => 'Não encontrei o item número ' . $numero . ' na última lista. Peça para ver promoções ou buscar produtos novamente.',
+                ];
+            }
+
+            return $this->anotarProdutoResolvido(
+                $sessionSvc,
+                (int) ($picked['id'] ?? 0),
+                (string) ($picked['nome'] ?? ''),
+                (float) ($picked['preco_efetivo'] ?? $picked['preco_promocional'] ?? $picked['preco'] ?? 0),
+                (int) ($args['quantidade'] ?? 1)
+            );
         }
 
         if ($name === 'definir_entrega') {
@@ -181,6 +264,9 @@ class ClienteWhatsAppAgent extends BaseAgent {
                 }
                 $fee = \System\WhatsApp\DeliveryFeeHelper::calculateFee($this->db, $this->tenantId, $this->filialId, $endereco);
                 if (empty($fee['success'])) {
+                    if (!empty($fee['needs_human'])) {
+                        return $this->escalateDeliveryFee($endereco, $fee);
+                    }
                     return $fee;
                 }
                 $draft['mesa_id'] = '999';
@@ -210,12 +296,13 @@ class ClienteWhatsAppAgent extends BaseAgent {
             }
             $draft['aguardando_confirmacao'] = true;
             $sessionSvc->saveDraft($this->orderSessionId, $draft);
-            return [
+            $meta = \System\WhatsApp\WhatsAppOrderDraft::draftMeta($draft);
+            return array_merge([
                 'success' => true,
                 'resumo' => \System\WhatsApp\WhatsAppOrderDraft::summaryText($draft),
                 'total' => \System\WhatsApp\WhatsAppOrderDraft::total($draft),
                 'taxa_entrega' => (float) ($draft['taxa_entrega'] ?? 0),
-            ];
+            ], $meta);
         }
 
         if ($name === 'confirmar_pedido') {
@@ -299,17 +386,19 @@ class ClienteWhatsAppAgent extends BaseAgent {
             }
 
             if ($forma === 'pix') {
-                $cpf = preg_replace('/[^0-9]/', '', (string) ($args['cpf'] ?? $sessionSvc->getDraft($this->orderSessionId)['cpf'] ?? ''));
-                
-                if (empty($cpf) && !empty($this->customerPhone)) {
-                    $clienteDb = $this->db->fetch('SELECT cpf FROM clientes WHERE telefone = ? AND tenant_id = ? AND filial_id = ? AND cpf IS NOT NULL AND cpf != \'\'', [$this->customerPhone, $this->tenantId, $this->filialId]);
-                    if ($clienteDb && !empty($clienteDb['cpf'])) {
-                        $cpf = preg_replace('/[^0-9]/', '', $clienteDb['cpf']);
+                $draft = $sessionSvc->getDraft($this->orderSessionId);
+                $pixData = $this->resolvePixCustomerData($args, $draft);
+                if (!empty($pixData['missing'])) {
+                    $draft['pending_payment'] = 'pix';
+                    $draft['pix_missing_field'] = $pixData['missing'];
+                    if (!empty($pixData['cpf'])) {
+                        $draft['cpf'] = $pixData['cpf'];
                     }
-                }
-
-                if (empty($cpf)) {
-                    return ['success' => false, 'message' => 'Para gerar o PIX, preciso do seu CPF. Por favor, me informe seu CPF (apenas números).'];
+                    if (!empty($pixData['email'])) {
+                        $draft['email'] = $pixData['email'];
+                    }
+                    $sessionSvc->saveDraft($this->orderSessionId, $draft);
+                    return ['success' => false, 'message' => $pixData['message']];
                 }
 
                 $pix = \System\WhatsApp\PixInvoiceHelper::gerarParaPedido(
@@ -318,7 +407,8 @@ class ClienteWhatsAppAgent extends BaseAgent {
                     (string) ($args['nome_cliente'] ?? $this->customerName),
                     (string) ($args['telefone_cliente'] ?? $this->customerPhone),
                     'Pedido #' . $pedidoId,
-                    $cpf
+                    $pixData['cpf'],
+                    $pixData['email']
                 );
                 if (!empty($pix['success'])) {
                     $draft = $sessionSvc->getDraft($this->orderSessionId);
@@ -451,50 +541,260 @@ class ClienteWhatsAppAgent extends BaseAgent {
         }
 
         if ($name === 'consultar_pedidos_cliente') {
-            $variacoes = \System\TelefoneHelper::getVariacoes($this->customerPhone);
-            if (empty($variacoes)) {
-                return ['success' => true, 'message' => 'Nenhum pedido ativo encontrado para este cliente.'];
-            }
-            $placeholders = implode(',', array_fill(0, count($variacoes), '?'));
-            
-            $clienteExistente = $this->db->fetch(
-                "SELECT id FROM usuarios_globais WHERE REGEXP_REPLACE(COALESCE(telefone, ''), '[^0-9]', '', 'g') IN ({$placeholders}) LIMIT 1",
-                $variacoes
-            );
-            $usuarioGlobalId = $clienteExistente ? $clienteExistente['id'] : 0;
-            
-            $params = array_merge([$this->tenantId, $this->filialId, $usuarioGlobalId], $variacoes);
-            $tipo = $args['tipo'] ?? 'ativos';
-            $statusCondition = "";
-            if ($tipo === 'ativos') {
-                $statusCondition = "AND status NOT IN ('Cancelado', 'Entregue', 'Finalizado', 'quitado', 'fechado')";
-            }
-            
-            $pedidos = $this->db->fetchAll(
-                "SELECT idpedido, data, hora_pedido, valor_total, status, idmesa FROM pedido WHERE tenant_id = ? AND filial_id = ? AND (usuario_global_id = ? OR REGEXP_REPLACE(COALESCE(telefone_cliente, ''), '[^0-9]', '', 'g') IN ({$placeholders})) {$statusCondition} ORDER BY idpedido DESC LIMIT 5",
-                $params
-            );
-            
-            if (empty($pedidos)) {
-                return ['success' => true, 'message' => "Nenhum pedido ({$tipo}) encontrado para este cliente."];
-            }
-
-            foreach ($pedidos as &$pedido) {
-                $itens = $this->db->fetchAll(
-                    "SELECT pi.quantidade, pi.valor_total as valor_item, p.nome as produto FROM pedido_itens pi LEFT JOIN produtos p ON pi.produto_id = p.id WHERE pi.pedido_id = ?",
-                    [$pedido['idpedido']]
-                );
-                $pedido['itens'] = $itens;
-            }
-
-            return ['success' => true, 'pedidos' => $pedidos];
+            return $this->consultarPedidosCliente($args);
         }
 
         return ['success' => false, 'message' => "Ferramenta desconhecida: {$name}"];
     }
 
+    private function consultarPedidosCliente(array $args): array
+    {
+        $variacoes = \System\TelefoneHelper::getVariacoes($this->customerPhone);
+        if (empty($variacoes)) {
+            return ['success' => true, 'message' => 'Nenhum pedido encontrado para este cliente.'];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($variacoes), '?'));
+        $globalRows = $this->db->fetchAll(
+            "SELECT id FROM usuarios_globais WHERE REGEXP_REPLACE(COALESCE(telefone, ''), '[^0-9]', '', 'g') IN ({$placeholders})",
+            $variacoes
+        );
+        $globalIds = array_map('intval', array_column($globalRows ?: [], 'id'));
+        $globalIds = array_values(array_filter(array_unique($globalIds)));
+
+        $ownerCondition = "REGEXP_REPLACE(COALESCE(telefone_cliente, ''), '[^0-9]', '', 'g') IN ({$placeholders})";
+        $params = [$this->tenantId, $this->filialId];
+        if (!empty($globalIds)) {
+            $globalPlaceholders = implode(',', array_fill(0, count($globalIds), '?'));
+            $ownerCondition = "(usuario_global_id IN ({$globalPlaceholders}) OR {$ownerCondition})";
+            $params = array_merge($params, $globalIds);
+        }
+        $params = array_merge($params, $variacoes);
+
+        $pedidoId = (int) ($args['pedido_id'] ?? 0);
+        if ($pedidoId > 0) {
+            $paramsSpecific = array_merge([$pedidoId], $params);
+            $pedido = $this->db->fetch(
+                "SELECT idpedido, data, hora_pedido, valor_total, status, idmesa FROM pedido
+                 WHERE idpedido = ? AND tenant_id = ? AND filial_id = ? AND {$ownerCondition}",
+                $paramsSpecific
+            );
+
+            if (!$pedido) {
+                return ['success' => false, 'message' => 'Pedido #' . $pedidoId . ' não encontrado para este cliente.'];
+            }
+
+            $pedido['itens'] = $this->fetchItensPedido((int) $pedido['idpedido']);
+            return ['success' => true, 'pedidos' => [$pedido]];
+        }
+
+        $tipo = $args['tipo'] ?? 'historico';
+        $statusCondition = '';
+        if ($tipo === 'ativos') {
+            $statusCondition = "AND status NOT IN ('Cancelado', 'Entregue', 'Finalizado', 'quitado', 'fechado')";
+        }
+
+        $pedidos = $this->db->fetchAll(
+            "SELECT idpedido, data, hora_pedido, valor_total, status, idmesa FROM pedido
+             WHERE tenant_id = ? AND filial_id = ? AND {$ownerCondition} {$statusCondition}
+             ORDER BY idpedido DESC LIMIT 10",
+            $params
+        );
+
+        if (empty($pedidos)) {
+            return ['success' => true, 'message' => "Nenhum pedido ({$tipo}) encontrado para este cliente."];
+        }
+
+        foreach ($pedidos as &$pedido) {
+            $pedido['itens'] = $this->fetchItensPedido((int) $pedido['idpedido']);
+        }
+        unset($pedido);
+
+        return ['success' => true, 'pedidos' => $pedidos];
+    }
+
+    private function fetchItensPedido(int $pedidoId): array
+    {
+        return $this->db->fetchAll(
+            "SELECT pi.quantidade, pi.valor_total as valor_item, COALESCE(p.nome, 'Produto') as produto
+             FROM pedido_itens pi
+             LEFT JOIN produtos p ON pi.produto_id = p.id
+             WHERE pi.pedido_id = ?",
+            [$pedidoId]
+        ) ?: [];
+    }
+
     public function runTool(string $name, array $args = []): array
     {
         return $this->executeTool($name, $args);
+    }
+
+    private function escalateDeliveryFee(string $enderecoOuBairro, array $feeResult = []): array
+    {
+        $escalation = \System\WhatsApp\HumanEscalationHelper::escalateMissingDeliveryFee(
+            $this->db,
+            $this->tenantId,
+            $this->filialId,
+            $this->resolveInstanceDbId(),
+            $this->customerName,
+            $this->customerPhone,
+            $enderecoOuBairro
+        );
+
+        if (!empty($feeResult['bairros'])) {
+            $escalation['bairros'] = $feeResult['bairros'];
+        }
+
+        return $escalation;
+    }
+
+    private function maybeSaveSearchMenu(array $result): array
+    {
+        if (!$this->orderSessionId || empty($result['produtos']) || !($result['success'] ?? false)) {
+            return $result;
+        }
+
+        $menuItems = [];
+        foreach ($result['produtos'] as $i => $produto) {
+            $menuItems[] = array_merge($produto, [
+                'index' => (int) ($produto['index'] ?? ($i + 1)),
+            ]);
+        }
+
+        $sessionSvc = new \System\WhatsApp\WhatsAppOrderSessionService($this->db);
+        $draft = $sessionSvc->getDraft($this->orderSessionId);
+        $draft = \System\WhatsApp\WhatsAppOrderDraft::saveMenu(
+            $draft,
+            (string) ($result['menu_tipo'] ?? 'busca'),
+            $menuItems
+        );
+        $sessionSvc->saveDraft($this->orderSessionId, $draft);
+        $result['last_menu_saved'] = count($menuItems);
+
+        return $result;
+    }
+
+    private function anotarProdutoResolvido(
+        \System\WhatsApp\WhatsAppOrderSessionService $sessionSvc,
+        int $produtoId,
+        string $nomeArg,
+        float $precoArg,
+        int $quantidade
+    ): array {
+        if ($produtoId <= 0) {
+            return [
+                'success' => false,
+                'message' => 'Produto inválido. Use selecionar_por_numero com o número da lista ou informe o produto_id correto.',
+            ];
+        }
+
+        $produto = $this->db->fetch(
+            'SELECT id, nome, preco_normal, preco_promocional, em_promocao, estoque_atual, ativo
+             FROM produtos
+             WHERE id = ? AND tenant_id = ? AND filial_id = ?',
+            [$produtoId, $this->tenantId, $this->filialId]
+        );
+
+        if (!$produto || empty($produto['ativo'])) {
+            return [
+                'success' => false,
+                'message' => 'Produto #' . $produtoId . ' não encontrado no cardápio. Use o número da lista ou buscar_produtos.',
+            ];
+        }
+
+        if (
+            !$this->ignoreStock
+            && (float) ($produto['estoque_atual'] ?? 0) <= 0
+        ) {
+            return [
+                'success' => false,
+                'message' => 'Produto indisponível no momento: ' . $produto['nome'],
+            ];
+        }
+
+        $emPromo = !empty($produto['em_promocao']) && (float) ($produto['preco_promocional'] ?? 0) > 0;
+        $preco = $precoArg > 0
+            ? $precoArg
+            : ($emPromo ? (float) $produto['preco_promocional'] : (float) $produto['preco_normal']);
+        $nome = trim($nomeArg) !== '' ? $nomeArg : (string) $produto['nome'];
+
+        $draft = $sessionSvc->getDraft($this->orderSessionId);
+        $beforeCount = count($draft['itens'] ?? []);
+        $draft = \System\WhatsApp\WhatsAppOrderDraft::addItem($draft, [
+            'id' => (int) $produto['id'],
+            'nome' => $nome,
+            'quantidade' => max(1, $quantidade),
+            'preco' => $preco,
+        ]);
+
+        if (count($draft['itens'] ?? []) <= $beforeCount) {
+            return ['success' => false, 'message' => 'Não foi possível anotar o item. Tente novamente.'];
+        }
+
+        $sessionSvc->saveDraft($this->orderSessionId, $draft);
+        $meta = \System\WhatsApp\WhatsAppOrderDraft::draftMeta($draft);
+
+        $msg = 'Item anotado: ' . $nome . '.';
+        if (!empty($meta['inclui_bebida'])) {
+            $msg .= ' Este combo já inclui bebida — não precisa pedir refri separado.';
+        }
+
+        return array_merge([
+            'success' => true,
+            'message' => $msg,
+            'total' => \System\WhatsApp\WhatsAppOrderDraft::total($draft),
+            'produto_id' => (int) $produto['id'],
+        ], $meta);
+    }
+
+    private function resolvePixCustomerData(array $args, array $draft): array
+    {
+        $profile = \System\WhatsApp\CustomerProfileHelper::findByPhone($this->db, $this->customerPhone);
+
+        $cpf = \System\WhatsApp\CustomerProfileHelper::normalizeCpf(
+            (string) ($args['cpf'] ?? $draft['cpf'] ?? $profile['cpf'] ?? '')
+        );
+        $email = \System\WhatsApp\CustomerProfileHelper::normalizeEmail(
+            (string) ($args['email'] ?? $draft['email'] ?? $profile['email'] ?? '')
+        );
+
+        if ($cpf === '') {
+            return [
+                'missing' => 'cpf',
+                'cpf' => '',
+                'email' => $email,
+                'message' => 'Para gerar o PIX, preciso do seu CPF (11 números). Pode me informar?',
+            ];
+        }
+
+        if ($email === '') {
+            return [
+                'missing' => 'email',
+                'cpf' => $cpf,
+                'email' => '',
+                'message' => 'Para gerar o PIX, preciso do seu e-mail. Qual e-mail devo usar na cobrança?',
+            ];
+        }
+
+        if ($profile && !empty($profile['id'])) {
+            $update = [];
+            if ($cpf !== '' && empty($profile['cpf'])) {
+                $update['cpf'] = $cpf;
+            }
+            if ($email !== '' && empty($profile['email'])) {
+                $update['email'] = $email;
+            }
+            if (!empty($update)) {
+                $update['updated_at'] = \System\TimeHelper::now('Y-m-d H:i:s', $this->filialId);
+                $this->db->update('usuarios_globais', $update, 'id = ?', [$profile['id']]);
+            }
+        }
+
+        return [
+            'missing' => '',
+            'cpf' => $cpf,
+            'email' => $email,
+            'message' => '',
+        ];
     }
 }

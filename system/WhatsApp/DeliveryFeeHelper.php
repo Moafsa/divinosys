@@ -25,43 +25,153 @@ class DeliveryFeeHelper
         ];
     }
 
+    public static function normalize(string $text): string
+    {
+        $text = mb_strtolower(trim($text));
+        $text = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text) ?: $text;
+
+        return preg_replace('/[^a-z0-9\s]/', ' ', $text) ?? $text;
+    }
+
+    public static function matchBairro(string $endereco, array $bairros): ?array
+    {
+        $enderecoNorm = self::normalize($endereco);
+        if ($enderecoNorm === '') {
+            return null;
+        }
+
+        $best = null;
+        $bestLen = 0;
+
+        foreach ($bairros as $row) {
+            $bairro = trim((string) ($row['bairro'] ?? ''));
+            if ($bairro === '') {
+                continue;
+            }
+
+            $bairroNorm = self::normalize($bairro);
+            if ($bairroNorm === '') {
+                continue;
+            }
+
+            if (str_contains($enderecoNorm, $bairroNorm) || str_contains($bairroNorm, $enderecoNorm)) {
+                $len = strlen($bairroNorm);
+                if ($len > $bestLen) {
+                    $best = $row;
+                    $bestLen = $len;
+                }
+            }
+        }
+
+        return $best;
+    }
+
+    public static function lookupBairro($db, int $tenantId, int $filialId, string $bairroOuEndereco): array
+    {
+        $config = self::getConfig($db, $tenantId, $filialId);
+        $texto = trim($bairroOuEndereco);
+
+        if ($texto === '') {
+            return [
+                'success' => false,
+                'message' => 'Informe o bairro ou endereço para consultar a taxa.',
+            ];
+        }
+
+        if (empty($config['bairros'])) {
+            $taxa = (float) $config['taxa_fixa'];
+            if ($taxa <= 0) {
+                return [
+                    'success' => false,
+                    'needs_human' => true,
+                    'message' => 'Taxa de entrega não configurada.',
+                ];
+            }
+
+            return [
+                'success' => true,
+                'taxa' => round($taxa, 2),
+                'bairro' => null,
+                'message' => 'Taxa fixa de entrega: R$ ' . number_format($taxa, 2, ',', '.'),
+            ];
+        }
+
+        $match = self::matchBairro($texto, $config['bairros']);
+        if (!$match) {
+            return [
+                'success' => false,
+                'needs_human' => true,
+                'message' => 'Bairro não cadastrado. Bairros atendidos: ' . implode(', ', array_column($config['bairros'], 'bairro')),
+                'bairros' => $config['bairros'],
+            ];
+        }
+
+        $taxa = (float) ($match['taxa'] ?? 0);
+
+        return [
+            'success' => true,
+            'taxa' => round($taxa, 2),
+            'bairro' => $match['bairro'],
+            'message' => 'Taxa para ' . $match['bairro'] . ': R$ ' . number_format($taxa, 2, ',', '.'),
+        ];
+    }
+
     public static function calculateFee($db, int $tenantId, int $filialId, string $endereco): array
     {
         $config = self::getConfig($db, $tenantId, $filialId);
-        $enderecoLower = mb_strtolower(trim($endereco));
+        $endereco = trim($endereco);
 
-        if ($enderecoLower === '') {
+        if ($endereco === '') {
             return [
                 'success' => false,
                 'message' => 'Endereço de entrega é obrigatório para delivery.',
             ];
         }
 
-        $taxa = (float) $config['taxa_fixa'];
-        $bairroEncontrado = null;
-
-        foreach ($config['bairros'] as $row) {
-            $bairro = mb_strtolower(trim((string) ($row['bairro'] ?? '')));
-            if ($bairro !== '' && str_contains($enderecoLower, $bairro)) {
-                $taxa = (float) $row['taxa'];
-                $bairroEncontrado = $row['bairro'];
-                break;
+        if (empty($config['bairros'])) {
+            $taxa = (float) $config['taxa_fixa'];
+            if ($taxa <= 0) {
+                return [
+                    'success' => false,
+                    'needs_human' => true,
+                    'message' => 'Taxa de entrega não configurada para este estabelecimento.',
+                ];
             }
+
+            return [
+                'success' => true,
+                'taxa' => round($taxa, 2),
+                'bairro' => null,
+                'taxa_fixa' => $taxa,
+                'bairros' => [],
+            ];
         }
 
-        if ($taxa <= 0 && !empty($config['bairros'])) {
+        $match = self::matchBairro($endereco, $config['bairros']);
+        if (!$match) {
             return [
                 'success' => false,
+                'needs_human' => true,
                 'message' => 'Não encontrei o bairro no endereço. Informe rua, número e bairro. Bairros atendidos: ' .
                     implode(', ', array_column($config['bairros'], 'bairro')),
                 'bairros' => $config['bairros'],
             ];
         }
 
+        $taxa = (float) ($match['taxa'] ?? 0);
+        if ($taxa <= 0) {
+            return [
+                'success' => false,
+                'needs_human' => true,
+                'message' => 'Taxa de entrega não cadastrada para o bairro ' . $match['bairro'] . '.',
+                'bairro' => $match['bairro'],
+            ];
+        }
+
         return [
             'success' => true,
             'taxa' => round($taxa, 2),
-            'bairro' => $bairroEncontrado,
+            'bairro' => $match['bairro'],
             'taxa_fixa' => (float) $config['taxa_fixa'],
             'bairros' => $config['bairros'],
         ];

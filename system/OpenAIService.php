@@ -82,7 +82,11 @@ class OpenAIService
             // Invoca o SupervisorAgent (Multi-Agentes nativos)
             $supervisor = new \System\Agents\SupervisorAgent();
             $supervisor->setContext($this->tenantId, $this->filialId);
-            
+            $supervisor->setPersonaPrompt(
+                'Usuário: Dono/Administrador do restaurante. '
+                . 'Para faturamento, receitas, despesas, fluxo de caixa e relatórios financeiros, delegue ao Agente Financeiro.'
+            );
+
             $result = $supervisor->process($messages);
             
             if (isset($result['success']) && $result['success']) {
@@ -220,6 +224,57 @@ class OpenAIService
                     ];
                 }
 
+                $historyReply = $this->tryQuickHistoryLookup(
+                    $sessionSvc,
+                    trim($message),
+                    $customerPhone,
+                    $tenantId,
+                    $filialId,
+                    !empty($context['ignore_stock'])
+                );
+                if ($historyReply !== null) {
+                    return ['success' => true, 'response' => ['message' => $historyReply]];
+                }
+
+                $promoReply = $this->tryQuickPromotionLookup(
+                    $sessionSvc,
+                    $sessionPrep,
+                    trim($message),
+                    $tenantId,
+                    $filialId
+                );
+                if ($promoReply !== null) {
+                    return ['success' => true, 'response' => ['message' => $promoReply]];
+                }
+
+                $menuReply = $this->tryQuickMenuSelection(
+                    $sessionSvc,
+                    $sessionPrep,
+                    trim($message),
+                    $customerName,
+                    $customerPhone,
+                    $tenantId,
+                    $filialId,
+                    !empty($context['ignore_stock']),
+                    $instanceDbId
+                );
+                if ($menuReply !== null) {
+                    return ['success' => true, 'response' => ['message' => $menuReply]];
+                }
+
+                $deliveryFeeReply = $this->tryQuickDeliveryFeeLookup(
+                    $sessionSvc,
+                    trim($message),
+                    $customerName,
+                    $customerPhone,
+                    $tenantId,
+                    $filialId,
+                    $instanceDbId
+                );
+                if ($deliveryFeeReply !== null) {
+                    return ['success' => true, 'response' => ['message' => $deliveryFeeReply]];
+                }
+
                 $quickReply = $this->tryQuickOrderFlow(
                     $sessionSvc,
                     $sessionPrep,
@@ -322,8 +377,13 @@ class OpenAIService
             }
 
             $agent->setContext($this->tenantId, $this->filialId);
-            if ($aiSystemPrompt !== '') {
-                $agent->setPersonaPrompt($aiSystemPrompt);
+            $persona = $aiSystemPrompt;
+            if ($isAdmin) {
+                $persona .= ($persona !== '' ? ' ' : '')
+                    . 'Para faturamento, receitas, despesas e relatórios financeiros, delegue ao Agente Financeiro.';
+            }
+            if ($persona !== '') {
+                $agent->setPersonaPrompt($persona);
             }
             if (!empty($context['ignore_stock'])) {
                 $agent->setIgnoreStock(true);
@@ -332,6 +392,9 @@ class OpenAIService
                 $agent->setCustomerContext($customerName, $customerPhone);
                 if (!empty($sessionPrep['session_id'])) {
                     $agent->setOrderSessionId((int) $sessionPrep['session_id']);
+                }
+                if ($instanceDbId > 0) {
+                    $agent->setInstanceDbId($instanceDbId);
                 }
             }
 
@@ -874,6 +937,10 @@ class OpenAIService
                     return $this->verEstoque($operation['data']);
                 case 'atualizar_estoque':
                     return $this->atualizarEstoque($operation['data']);
+                case 'consultar_faturamento':
+                    return $this->consultarFaturamento($operation['data'] ?? []);
+                case 'consultar_resumo_financeiro':
+                    return $this->consultarResumoFinanceiro($operation['data'] ?? []);
                 default:
                     throw new Exception('Operação não suportada: ' . $operation['type']);
             }
@@ -1183,9 +1250,24 @@ class OpenAIService
         
         if (!empty($data['itens']) && $orderId) {
             foreach ($data['itens'] as $item) {
+                $produtoId = (int) ($item['id'] ?? $item['produto_id'] ?? 0);
+                if ($produtoId <= 0) {
+                    $this->db->delete('pedido', 'idpedido = ?', [$orderId]);
+                    return ['success' => false, 'message' => 'Item do pedido sem ID de produto válido. Refaça o pedido informando os produtos corretamente.'];
+                }
+
+                $produtoExiste = $this->db->fetch(
+                    'SELECT id FROM produtos WHERE id = ? AND tenant_id = ? AND filial_id = ?',
+                    [$produtoId, $tenantId, $filialId]
+                );
+                if (!$produtoExiste) {
+                    $this->db->delete('pedido', 'idpedido = ?', [$orderId]);
+                    return ['success' => false, 'message' => 'Produto ID ' . $produtoId . ' não encontrado no cardápio.'];
+                }
+
                 $this->db->insert('pedido_itens', [
                     'pedido_id' => $orderId,
-                    'produto_id' => $item['id'] ?? 1,
+                    'produto_id' => $produtoId,
                     'quantidade' => $item['quantidade'] ?? 1,
                     'valor_unitario' => $item['preco'] ?? 0,
                     'valor_total' => ((float)($item['preco'] ?? 0)) * ((int)($item['quantidade'] ?? 1)),
@@ -1202,6 +1284,12 @@ class OpenAIService
             $this->db->update('mesas', ['status' => '2'], 'id_mesa = ? AND tenant_id = ?', [$mesaId, $tenantId]);
         }
         
+        // Impressão automática nas impressoras cadastradas (nunca impede a criação do pedido)
+        if ($orderId) {
+            require_once __DIR__ . '/ImpressaoHelper.php';
+            \System\ImpressaoHelper::enfileirarPedido($this->db, $tenantId, $filialId, $orderId, 'garcom');
+        }
+
         return [
             'success' => true,
             'message' => 'Pedido criado com sucesso! ID: ' . $orderId,
@@ -1332,9 +1420,14 @@ class OpenAIService
         }
         
         foreach ($data['itens'] as $item) {
+            $produtoId = (int) ($item['id'] ?? $item['produto_id'] ?? 0);
+            if ($produtoId <= 0) {
+                return ['success' => false, 'message' => 'Item sem ID de produto válido.'];
+            }
+
             $this->db->insert('pedido_itens', [
                 'pedido_id' => $pedidoId,
-                'produto_id' => $item['id'] ?? 1,
+                'produto_id' => $produtoId,
                 'quantidade' => $item['quantidade'] ?? 1,
                 'valor_unitario' => $item['preco'] ?? 0,
                 'valor_total' => ((float)($item['preco'] ?? 0)) * ((int)($item['quantidade'] ?? 1)),
@@ -1405,11 +1498,27 @@ class OpenAIService
 
         $forma = $sessionSvc->parsePaymentIntent($message);
         $cpfFromMessage = $sessionSvc->parseCpf($message);
+        $emailFromMessage = $sessionSvc->parseEmail($message);
+        $profile = \System\WhatsApp\CustomerProfileHelper::findByPhone($this->db, $customerPhone);
 
         if ($cpfFromMessage && \System\WhatsApp\WhatsAppOrderDraft::isAwaitingPayment($draft)) {
             $draft['cpf'] = $cpfFromMessage;
             $sessionSvc->saveDraft($sessionId, $draft);
             if (($draft['pending_payment'] ?? '') === 'pix' || $forma === 'pix') {
+                $forma = 'pix';
+            }
+        }
+
+        if ($emailFromMessage && \System\WhatsApp\WhatsAppOrderDraft::isAwaitingPayment($draft)) {
+            $draft['email'] = $emailFromMessage;
+            $sessionSvc->saveDraft($sessionId, $draft);
+            if (($draft['pending_payment'] ?? '') === 'pix' || $forma === 'pix') {
+                $forma = 'pix';
+            }
+        }
+
+        if (!$forma && ($draft['pending_payment'] ?? '') === 'pix' && \System\WhatsApp\WhatsAppOrderDraft::isAwaitingPayment($draft)) {
+            if ($cpfFromMessage || $emailFromMessage || !empty($draft['cpf']) || !empty($draft['email'])) {
                 $forma = 'pix';
             }
         }
@@ -1427,16 +1536,33 @@ class OpenAIService
                     'troco_para' => $troco,
                 ]);
             } elseif ($forma === 'pix') {
-                $cpf = (string) ($draft['cpf'] ?? '');
-                if ($cpf === '') {
-                    $draft['pending_payment'] = 'pix';
-                    $sessionSvc->saveDraft($sessionId, $draft);
-                    return 'Para gerar o PIX, informe seu CPF (apenas os 11 números).';
+                $draft['pending_payment'] = 'pix';
+                $cpf = \System\WhatsApp\CustomerProfileHelper::normalizeCpf(
+                    (string) ($draft['cpf'] ?? $profile['cpf'] ?? '')
+                );
+                $email = \System\WhatsApp\CustomerProfileHelper::normalizeEmail(
+                    (string) ($draft['email'] ?? $profile['email'] ?? '')
+                );
+                if ($cpf !== '') {
+                    $draft['cpf'] = $cpf;
                 }
+                if ($email !== '') {
+                    $draft['email'] = $email;
+                }
+                $sessionSvc->saveDraft($sessionId, $draft);
+
+                if ($cpf === '') {
+                    return 'Para gerar o PIX, informe seu CPF (11 números).';
+                }
+                if ($email === '') {
+                    return 'Para gerar o PIX, informe seu e-mail.';
+                }
+
                 $result = $agent->runTool('registrar_pagamento', [
                     'pedido_id' => $pedidoId,
                     'forma' => 'pix',
                     'cpf' => $cpf,
+                    'email' => $email,
                 ]);
             } else {
                 $result = $agent->runTool('registrar_pagamento', [
@@ -1455,6 +1581,173 @@ class OpenAIService
         }
 
         return null;
+    }
+
+    private function tryQuickPromotionLookup(
+        \System\WhatsApp\WhatsAppOrderSessionService $sessionSvc,
+        ?array $sessionPrep,
+        string $message,
+        int $tenantId,
+        int $filialId
+    ): ?string {
+        if (!$sessionSvc->isPromotionQuery($message)) {
+            return null;
+        }
+
+        $result = \System\WhatsApp\ProductSearchHelper::listPromotions($this->db, $tenantId, $filialId);
+        $sessionId = (int) ($sessionPrep['session_id'] ?? 0);
+        if ($sessionId > 0 && !empty($result['produtos'])) {
+            $draft = $sessionSvc->getDraft($sessionId);
+            $draft = \System\WhatsApp\WhatsAppOrderDraft::saveMenu($draft, 'promocoes', $result['produtos']);
+            $sessionSvc->saveDraft($sessionId, $draft);
+        }
+
+        return (string) ($result['message'] ?? 'Nenhum produto em promoção no momento.');
+    }
+
+    private function tryQuickMenuSelection(
+        \System\WhatsApp\WhatsAppOrderSessionService $sessionSvc,
+        ?array $sessionPrep,
+        string $message,
+        string $customerName,
+        string $customerPhone,
+        int $tenantId,
+        int $filialId,
+        bool $ignoreStock,
+        int $instanceDbId
+    ): ?string {
+        $numero = $sessionSvc->parseMenuSelection($message);
+        if ($numero === null) {
+            return null;
+        }
+
+        $sessionId = (int) ($sessionPrep['session_id'] ?? 0);
+        if ($sessionId <= 0) {
+            return null;
+        }
+
+        $draft = $sessionSvc->getDraft($sessionId);
+        if (empty($draft['last_menu']['itens'])) {
+            return null;
+        }
+
+        $agent = new \System\Agents\ClienteWhatsAppAgent();
+        $agent->setContext($tenantId, $filialId);
+        $agent->setCustomerContext($customerName, $customerPhone);
+        $agent->setOrderSessionId($sessionId);
+        if ($ignoreStock) {
+            $agent->setIgnoreStock(true);
+        }
+        if ($instanceDbId > 0) {
+            $agent->setInstanceDbId($instanceDbId);
+        }
+
+        $result = $agent->runTool('selecionar_por_numero', ['numero' => $numero]);
+        if (!empty($result['success'])) {
+            $msg = (string) ($result['message'] ?? 'Item adicionado ao pedido.');
+            if (!empty($result['inclui_bebida'])) {
+                $msg .= ' Quer retirada ou delivery?';
+            } else {
+                $msg .= ' Deseja adicionar bebida ou algo mais?';
+            }
+            return $msg;
+        }
+
+        return (string) ($result['message'] ?? null);
+    }
+
+    private function tryQuickDeliveryFeeLookup(
+        \System\WhatsApp\WhatsAppOrderSessionService $sessionSvc,
+        string $message,
+        string $customerName,
+        string $customerPhone,
+        int $tenantId,
+        int $filialId,
+        int $instanceDbId
+    ): ?string {
+        if (!$sessionSvc->isDeliveryFeeQuery($message)) {
+            return null;
+        }
+
+        $bairro = '';
+        if (preg_match('/(?:entregar|entrega|delivery|frete)\s+(?:em|para|no|na)\s+(.+)/iu', $message, $m)) {
+            $bairro = trim($m[1], " ?!.,\n\r\t");
+        } elseif (preg_match('/taxa.*?(?:em|para|no|na)\s+(.+)/iu', $message, $m)) {
+            $bairro = trim($m[1], " ?!.,\n\r\t");
+        }
+
+        $agent = new \System\Agents\ClienteWhatsAppAgent();
+        $agent->setContext($tenantId, $filialId);
+        $agent->setCustomerContext($customerName, $customerPhone);
+        if ($instanceDbId > 0) {
+            $agent->setInstanceDbId($instanceDbId);
+        }
+
+        if ($bairro === '') {
+            return "Informe o bairro para eu consultar a taxa.\n\n"
+                . \System\WhatsApp\DeliveryFeeHelper::bairrosTexto($this->db, $tenantId, $filialId);
+        }
+
+        $result = $agent->runTool('consultar_taxas_entrega', ['bairro' => $bairro]);
+        if (!empty($result['_final_handoff_response'])) {
+            return (string) $result['_final_handoff_response'];
+        }
+
+        return (string) ($result['message'] ?? $result['taxas'] ?? null);
+    }
+
+    private function tryQuickHistoryLookup(
+        \System\WhatsApp\WhatsAppOrderSessionService $sessionSvc,
+        string $message,
+        string $customerPhone,
+        int $tenantId,
+        int $filialId,
+        bool $ignoreStock
+    ): ?string {
+        if (!$sessionSvc->isHistoryQuery($message)) {
+            return null;
+        }
+
+        $agent = new \System\Agents\ClienteWhatsAppAgent();
+        $agent->setContext($tenantId, $filialId);
+        $agent->setCustomerContext('', $customerPhone);
+        if ($ignoreStock) {
+            $agent->setIgnoreStock(true);
+        }
+
+        $pedidoId = $sessionSvc->parsePedidoIdFromMessage($message);
+        $args = $pedidoId ? ['pedido_id' => $pedidoId] : ['tipo' => 'historico'];
+        $result = $agent->runTool('consultar_pedidos_cliente', $args);
+
+        if (empty($result['success'])) {
+            return (string) ($result['message'] ?? 'Não encontrei esse pedido.');
+        }
+
+        if (empty($result['pedidos'])) {
+            return (string) ($result['message'] ?? 'Nenhum pedido encontrado.');
+        }
+
+        $pedido = $result['pedidos'][0];
+        if (!$pedidoId && count($result['pedidos']) > 0) {
+            $pedido = $result['pedidos'][0];
+        }
+
+        $lines = ['Pedido #' . $pedido['idpedido'] . ' (' . ($pedido['data'] ?? '') . '):'];
+        if (empty($pedido['itens'])) {
+            $lines[] = 'Nenhum item registrado neste pedido.';
+        } else {
+            foreach ($pedido['itens'] as $item) {
+                $lines[] = sprintf(
+                    '- %dx %s — R$ %s',
+                    (int) ($item['quantidade'] ?? 1),
+                    (string) ($item['produto'] ?? 'Item'),
+                    number_format((float) ($item['valor_item'] ?? 0), 2, ',', '.')
+                );
+            }
+        }
+        $lines[] = 'Total: R$ ' . number_format((float) ($pedido['valor_total'] ?? 0), 2, ',', '.');
+
+        return implode("\n", $lines);
     }
 
     private function resolveUsuarioIdForOrder(int $tenantId): ?int
@@ -2080,6 +2373,22 @@ class OpenAIService
             $msg .= "- Pedido #{$p['idpedido']} | Mesa: {$p['mesa_id']} | Total: R$ " . number_format($p['valor_total'], 2, ',', '.') . " | Status: {$p['status']}\n";
         }
         return ['success' => true, 'message' => $msg];
+    }
+
+    private function consultarFaturamento(array $data): array
+    {
+        $tenantId = $this->tenantId ?? $this->session->getTenantId() ?? 1;
+        $filialId = $this->filialId ?? $this->session->getFilialId() ?? 1;
+
+        return (new FinancialReportHelper())->consultarFaturamento((int) $tenantId, (int) $filialId, $data);
+    }
+
+    private function consultarResumoFinanceiro(array $data): array
+    {
+        $tenantId = $this->tenantId ?? $this->session->getTenantId() ?? 1;
+        $filialId = $this->filialId ?? $this->session->getFilialId() ?? 1;
+
+        return (new FinancialReportHelper())->consultarResumoFinanceiro((int) $tenantId, (int) $filialId, $data);
     }
 
     private function registrarDespesa($data)

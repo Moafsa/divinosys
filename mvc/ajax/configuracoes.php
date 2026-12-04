@@ -136,6 +136,12 @@ try {
             if ($numeroMesas <= 0 || $capacidadeMesa <= 0) {
                 throw new \Exception('Número de mesas e capacidade devem ser maiores que zero');
             }
+            if ($numeroMesas > 500) {
+                throw new \Exception('O limite é de 500 mesas por estabelecimento.');
+            }
+            if ($capacidadeMesa > 100) {
+                throw new \Exception('A capacidade por mesa pode ir até 100 lugares.');
+            }
             
             $db = \System\Database::getInstance();
             
@@ -154,25 +160,87 @@ try {
             $modoOperacaoRow = $db->fetch("SELECT setting_value FROM filial_settings WHERE tenant_id = ? AND filial_id = ? AND setting_key = 'modo_operacao'", [$tenantId, $filialId]);
             $modoOperacao = $modoOperacaoRow ? $modoOperacaoRow['setting_value'] : 'mesas';
             
-            // Deletar mesas existentes
-            $db->delete('mesas', 'tenant_id = ? AND filial_id = ?', [$tenantId, $filialId]);
-            
             $tipoAtendimento = ($modoOperacao === 'comandas') ? 'comanda' : 'mesa';
             $prefix = ($modoOperacao === 'comandas') ? 'Comanda ' : 'Mesa ';
-            
-            // Criar novas mesas
-            for ($i = 1; $i <= $numeroMesas; $i++) {
-                $db->insert('mesas', [
-                    'id_mesa' => (string)$i,
-                    'nome' => $prefix . $i,
-                    'status' => '1', // 1 = livre, 2 = ocupada
-                    'tenant_id' => $tenantId,
-                    'filial_id' => $filialId,
-                    'capacidade' => $capacidadeMesa,
-                    'tipo_atendimento' => $tipoAtendimento
-                ]);
+
+            // Ajusta a quantidade SEM apagar tudo: cria as que faltam, atualiza as existentes e só remove as que passam do novo
+            // total. (Antes, todas as mesas eram apagadas e recriadas: as reservas perdiam a mesa e o status das mesas voltava a "livre".)
+            $pdo = $db->getConnection();
+            $iniciouTransacao = !$pdo->inTransaction();
+            if ($iniciouTransacao) {
+                $pdo->beginTransaction();
             }
-            
+            try {
+                $existentes = $db->fetchAll("SELECT id, id_mesa FROM mesas WHERE tenant_id = ? AND filial_id = ?", [$tenantId, $filialId]);
+                $porId = [];
+                foreach ($existentes as $m) {
+                    $porId[(string)$m['id_mesa']] = (int)$m['id'];
+                }
+
+                // mesas numéricas acima do novo total: só saem se não houver pedido aberto nem reserva futura nelas
+                $sobrando = [];
+                foreach ($porId as $idMesa => $idDb) {
+                    if (ctype_digit((string)$idMesa) && (int)$idMesa > $numeroMesas) {
+                        $sobrando[$idMesa] = $idDb;
+                    }
+                }
+                if ($sobrando) {
+                    $bloqueadas = [];
+                    foreach ($sobrando as $idMesa => $idDb) {
+                        $pedidoAberto = $db->fetch(
+                            "SELECT 1 AS x FROM pedido WHERE tenant_id = ? AND filial_id = ? AND idmesa = ? AND status_pagamento <> 'quitado'
+                                AND LOWER(status) NOT IN ('finalizado', 'cancelado') LIMIT 1",
+                            [$tenantId, $filialId, (string)$idMesa]
+                        );
+                        $reservaFutura = $db->fetch(
+                            "SELECT 1 AS x FROM reservas WHERE tenant_id = ? AND mesa_id = ? AND status IN ('pendente', 'confirmada') AND data_reserva >= CURRENT_DATE LIMIT 1",
+                            [$tenantId, $idDb]
+                        );
+                        if ($pedidoAberto || $reservaFutura) {
+                            $bloqueadas[] = $idMesa;
+                        }
+                    }
+                    if ($bloqueadas) {
+                        sort($bloqueadas, SORT_NUMERIC);
+                        throw new \Exception('Não dá para reduzir para ' . $numeroMesas . ': ' . (count($bloqueadas) === 1 ? 'a mesa ' : 'as mesas ') . implode(', ', array_slice($bloqueadas, 0, 10))
+                            . (count($bloqueadas) > 10 ? '...' : '') . (count($bloqueadas) === 1 ? ' tem' : ' têm') . ' pedido aberto ou reserva futura. Feche ou mude esses itens e tente de novo.');
+                    }
+                    foreach ($sobrando as $idMesa => $idDb) {
+                        $db->delete('mesas', 'id = ?', [$idDb]);
+                    }
+                }
+
+                for ($i = 1; $i <= $numeroMesas; $i++) {
+                    if (isset($porId[(string)$i])) {
+                        $db->update('mesas', [
+                            'nome' => $prefix . $i,
+                            'numero' => $i,
+                            'capacidade' => $capacidadeMesa,
+                            'tipo_atendimento' => $tipoAtendimento,
+                        ], 'id = ?', [$porId[(string)$i]]);
+                    } else {
+                        $db->insert('mesas', [
+                            'id_mesa' => (string)$i,
+                            'numero' => $i,
+                            'nome' => $prefix . $i,
+                            'status' => '1', // 1 = livre, 2 = ocupada
+                            'tenant_id' => $tenantId,
+                            'filial_id' => $filialId,
+                            'capacidade' => $capacidadeMesa,
+                            'tipo_atendimento' => $tipoAtendimento
+                        ]);
+                    }
+                }
+                if ($iniciouTransacao) {
+                    $pdo->commit();
+                }
+            } catch (\Throwable $e) {
+                if ($iniciouTransacao && $pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $e;
+            }
+
             echo json_encode(['success' => true, 'message' => 'Configurações de mesas salvas com sucesso!']);
             break;
             
@@ -248,6 +316,61 @@ try {
             ]);
             
             echo json_encode($result);
+            break;
+
+        // ===== WHATSAPP OFICIAL (META) VIA CONEXTBOT =====
+
+        case 'criar_caixa_entrada_conextbot':
+            $session = \System\Session::getInstance();
+            require_once __DIR__ . '/../../system/WhatsApp/ConextBotManager.php';
+            $conextbot = new \System\WhatsApp\ConextBotManager();
+            $result = $conextbot->criarInstancia(
+                (string)($_POST['instance_name'] ?? ''),
+                (string)($_POST['phone_number'] ?? ''),
+                (int)$session->getTenantId(),
+                $session->getFilialId() !== null ? (int)$session->getFilialId() : null,
+                (string)($_POST['api_key'] ?? ''),
+                (string)($_POST['base_url'] ?? ''),
+                (string)($_POST['template_padrao'] ?? ''),
+                (string)($_POST['idioma'] ?? ''),
+                [
+                    'ai_assistant_name' => $_POST['ai_assistant_name'] ?? '',
+                    'ai_business_name' => $_POST['ai_business_name'] ?? '',
+                    'ai_tone' => $_POST['ai_tone'] ?? 'amigavel',
+                    'ai_custom_instructions' => $_POST['ai_custom_instructions'] ?? '',
+                    'ai_ignore_stock' => $_POST['ai_ignore_stock'] ?? false,
+                ]
+            );
+            echo json_encode($result);
+            break;
+
+        case 'criar_template_conextbot':
+            $instanceId = (int)($_POST['instance_id'] ?? 0);
+            if ($instanceId <= 0) {
+                throw new \Exception('ID da instância inválido');
+            }
+            $session = \System\Session::getInstance();
+            require_once __DIR__ . '/../../system/WhatsApp/ConextBotManager.php';
+            $conextbot = new \System\WhatsApp\ConextBotManager();
+            echo json_encode($conextbot->criarTemplatePadrao($instanceId, (int)$session->getTenantId(), (string)($_POST['nome'] ?? 'aviso_geral')));
+            break;
+
+        case 'salvar_conextbot':
+            $instanceId = (int)($_POST['instance_id'] ?? 0);
+            if ($instanceId <= 0) {
+                throw new \Exception('ID da instância inválido');
+            }
+            $session = \System\Session::getInstance();
+            require_once __DIR__ . '/../../system/WhatsApp/ConextBotManager.php';
+            $conextbot = new \System\WhatsApp\ConextBotManager();
+            echo json_encode($conextbot->salvarConfig(
+                $instanceId,
+                (int)$session->getTenantId(),
+                (string)($_POST['api_key'] ?? ''),
+                (string)($_POST['base_url'] ?? ''),
+                (string)($_POST['template_padrao'] ?? ''),
+                (string)($_POST['idioma'] ?? '')
+            ));
             break;
 
         case 'obter_prompt_ia':

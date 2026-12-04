@@ -135,65 +135,7 @@ if ($tenant && $filial) {
     <div class="container-fluid">
         <div class="row">
             <!-- Sidebar -->
-            <div class="sidebar collapsed" id="sidebar">
-                <button class="sidebar-toggle" id="sidebarToggle">
-                    <i class="fas fa-bars"></i>
-                </button>
-                <div class="sidebar-content">
-                    <div class="sidebar-brand">
-                        <div class="brand-icon text-white">
-                            <i class="fas fa-utensils"></i>
-                        </div>
-                    </div>
-                    <nav class="nav flex-column">
-                        <a class="nav-link" href="<?php echo $router->url('dashboard'); ?>" data-tooltip="Dashboard">
-                            <i class="fas fa-tachometer-alt"></i>
-                            <span>Dashboard</span>
-                        </a>
-                        <a class="nav-link" href="<?php echo $router->url('gerar_pedido'); ?>" data-tooltip="Novo Pedido">
-                            <i class="fas fa-plus-circle"></i>
-                            <span>Novo Pedido</span>
-                        </a>
-                        <a class="nav-link" href="<?php echo $router->url('pedidos'); ?>" data-tooltip="Pedidos">
-                            <i class="fas fa-list"></i>
-                            <span>Pedidos</span>
-                        </a>
-                        <a class="nav-link" href="<?php echo $router->url('delivery'); ?>" data-tooltip="Delivery">
-                            <i class="fas fa-motorcycle"></i>
-                            <span>Delivery</span>
-                        </a>
-                        <a class="nav-link" href="<?php echo $router->url('gerenciar_produtos'); ?>" data-tooltip="Produtos">
-                            <i class="fas fa-box"></i>
-                            <span>Produtos</span>
-                        </a>
-                        <a class="nav-link" href="<?php echo $router->url('estoque'); ?>" data-tooltip="Estoque">
-                            <i class="fas fa-warehouse"></i>
-                            <span>Estoque</span>
-                        </a>
-                        <a class="nav-link" href="<?php echo $router->url('financeiro'); ?>" data-tooltip="Financeiro">
-                            <i class="fas fa-chart-line"></i>
-                            <span>Financeiro</span>
-                        </a>
-                        <a class="nav-link" href="<?php echo $router->url('relatorios'); ?>" data-tooltip="Relatórios">
-                            <i class="fas fa-chart-bar"></i>
-                            <span>Relatórios</span>
-                        </a>
-                        <a class="nav-link" href="<?php echo $router->url('clientes'); ?>" data-tooltip="Clientes">
-                            <i class="fas fa-users"></i>
-                            <span>Clientes</span>
-                        </a>
-                        <a class="nav-link active" href="<?php echo $router->url('configuracoes'); ?>" data-tooltip="Configurações">
-                            <i class="fas fa-cog"></i>
-                            <span>Configurações</span>
-                        </a>
-                        <hr class="text-white-50">
-                        <a class="nav-link" href="<?php echo $router->url('logout'); ?>" data-tooltip="Sair">
-                            <i class="fas fa-sign-out-alt"></i>
-                            <span>Sair</span>
-                        </a>
-                    </nav>
-                </div>
-            </div>
+<?php include __DIR__ . '/components/sidebar.php'; ?>
 
             <!-- Main Content -->
             <div class="main-content expanded">
@@ -222,13 +164,20 @@ if ($tenant && $filial) {
                             <div class="col-md-6">
                                 <div class="mb-3">
                                     <label class="form-label">Cor Primária</label>
-                                    <input type="color" class="form-control form-control-color" id="corPrimaria" value="<?php echo $tenant['cor_primaria'] ?? '#007bff'; ?>">
+                                    <input type="color" class="form-control form-control-color" id="corPrimaria" value="<?php echo htmlspecialchars(\System\Tema::marca()); ?>">
+                                    <div class="d-flex flex-wrap gap-2 mt-2" id="coresPadrao" aria-label="Cores sugeridas">
+                                        <?php foreach (['#d9480f' => 'Brasa (padrão)', '#b91c1c' => 'Vermelho', '#c9801f' => 'Mel', '#7c2d12' => 'Chocolate', '#0f766e' => 'Verde-musgo', '#1d4ed8' => 'Azul', '#6d28d9' => 'Roxo', '#27272a' => 'Grafite'] as $hex => $nomeCor): ?>
+                                            <button type="button" class="btn p-0 border" style="width:34px;height:34px;border-radius:50%;background:<?php echo $hex; ?>" title="<?php echo $nomeCor; ?>" aria-label="<?php echo $nomeCor; ?>" data-cor="<?php echo $hex; ?>"></button>
+                                        <?php endforeach; ?>
+                                    </div>
+                                    <small class="text-muted d-block mt-1">A cor aparece no menu, botões e destaques de todo o sistema.</small>
+                                    <script>document.querySelectorAll('#coresPadrao [data-cor]').forEach(function (b) { b.addEventListener('click', function () { document.getElementById('corPrimaria').value = b.dataset.cor; }); });</script>
                                 </div>
                             </div>
                             <div class="col-md-6">
                                 <div class="mb-3">
                                     <label class="form-label">Nome do Estabelecimento</label>
-                                    <input type="text" class="form-control" id="nomeEstabelecimento" value="<?php echo $tenant['nome'] ?? 'Divino Lanches'; ?>">
+                                    <input type="text" class="form-control" id="nomeEstabelecimento" value="<?php echo $tenant['nome'] ?? 'Meu estabelecimento'; ?>">
                                 </div>
                             </div>
                         </div>
@@ -303,13 +252,13 @@ if ($tenant && $filial) {
                             <div class="col-md-6">
                                 <div class="mb-3">
                                     <label class="form-label">Número de Mesas</label>
-                                    <input type="number" class="form-control" id="numeroMesas" value="<?php echo $numeroMesasAtual; ?>" min="1" max="50">
+                                    <input type="number" class="form-control" id="numeroMesas" value="<?php echo $numeroMesasAtual; ?>" min="1" max="500">
                                 </div>
                             </div>
                             <div class="col-md-6">
                                 <div class="mb-3">
                                     <label class="form-label">Capacidade por Mesa</label>
-                                    <input type="number" class="form-control" id="capacidadeMesa" value="<?php echo $capacidadeMesaAtual; ?>" min="1" max="20">
+                                    <input type="number" class="form-control" id="capacidadeMesa" value="<?php echo $capacidadeMesaAtual; ?>" min="1" max="100">
                                 </div>
                             </div>
                         </div>
@@ -507,11 +456,36 @@ if ($tenant && $filial) {
                 <div class="config-card">
                     <h5 class="mb-3">
                         <i class="fab fa-whatsapp me-2"></i>
-                        WhatsApp - WuzAPI
+                        WhatsApp
                     </h5>
-                    <p class="text-muted mb-3">Configure instâncias do WhatsApp via WuzAPI para gerenciar mensagens do sistema</p>
-                    <button class="btn btn-primary" onclick="abrirModalNovaCaixaEntrada()">
+                    <p class="text-muted mb-3">Conecte um número de WhatsApp para o sistema avisar clientes (pedidos, cobranças, reservas) e atender pela IA.</p>
+
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <div class="border rounded p-3 h-100" style="border-color: rgba(25,135,84,.45) !important; background: rgba(25,135,84,.06);">
+                                <div class="d-flex align-items-center gap-2 mb-1">
+                                    <strong><i class="fas fa-shield-alt me-1 text-success"></i> API Oficial da Meta (ConextBot)</strong>
+                                    <span class="badge bg-success">Recomendado</span>
+                                </div>
+                                <small class="text-muted d-block">Conexão homologada pela Meta. Sem QR Code e sem risco de perder o número por automação.</small>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="border rounded p-3 h-100" style="border-color: rgba(255,193,7,.6) !important; background: rgba(255,193,7,.08);">
+                                <div class="d-flex align-items-center gap-2 mb-1">
+                                    <strong><i class="fas fa-qrcode me-1 text-warning"></i> WuzAPI (QR Code)</strong>
+                                    <span class="badge bg-warning text-dark">Risco de bloqueio</span>
+                                </div>
+                                <small class="text-muted d-block">Não é um canal oficial. A Meta vem bloqueando esse tipo de conexão, e o número pode ser banido ou perdido.</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button class="btn btn-primary" onclick="abrirEscolhaTipoInstancia()">
                         <i class="fas fa-plus me-2"></i>Nova Instância
+                    </button>
+                    <button class="btn btn-outline-success ms-1" onclick="abrirTutorialMeta()">
+                        <i class="fas fa-book-open me-2"></i>Como conectar o número na Meta (passo a passo)
                     </button>
                     
                     <!-- Lista de Instâncias -->
@@ -1084,19 +1058,22 @@ if ($tenant && $filial) {
                         </div>
                     </div>
 
-                    <div class="card border-0 bg-light mb-4 shadow-sm">
+                    <div class="card border-0 bg-light mb-3 shadow-sm">
                         <div class="card-body">
-                            <h6 class="fw-bold mb-3 text-secondary small uppercase">Configuração NFC-e (Cupom Fiscal)</h6>
+                            <h6 class="fw-bold mb-3 text-secondary small text-uppercase">
+                                <i class="fas fa-key me-1"></i> Token CSC (Código de Segurança do Contribuinte)
+                            </h6>
+                            <p class="text-muted small mb-3">Obtido no portal da SEFAZ do seu estado ao cadastrar o emissor de NFC-e.</p>
                             <div class="row">
-                                <div class="col-md-8">
-                                    <div class="mb-3">
-                                        <label class="form-label small">CSC (Código de Segurança do Contribuinte)</label>
-                                        <input type="text" class="form-control" id="fiscal-csc" placeholder="Ex: ABC-123-DEF-456">
+                                <div class="col-md-9">
+                                    <div class="mb-0">
+                                        <label class="form-label small">CSC</label>
+                                        <input type="text" class="form-control" id="fiscal-csc" placeholder="Ex: C25A6815-2F73-4CA9-9918-4048519870A0">
                                     </div>
                                 </div>
-                                <div class="col-md-4">
-                                    <div class="mb-3">
-                                        <label class="form-label small">ID do Token (CSC)</label>
+                                <div class="col-md-3">
+                                    <div class="mb-0">
+                                        <label class="form-label small">ID do Token</label>
                                         <input type="text" class="form-control" id="fiscal-csc-id" placeholder="Ex: 000001">
                                     </div>
                                 </div>
@@ -1104,19 +1081,101 @@ if ($tenant && $filial) {
                         </div>
                     </div>
 
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label class="form-label">Próxima Nota (Número)</label>
-                                <input type="number" class="form-control" id="fiscal-proxima-nota" value="1">
+                    <div class="card border-0 bg-light mb-3 shadow-sm">
+                        <div class="card-body">
+                            <h6 class="fw-bold mb-3 text-secondary small text-uppercase">
+                                <i class="fas fa-hashtag me-1"></i> Numeração das Notas
+                            </h6>
+                            <div class="row">
+                                <div class="col-md-6">
+                                    <div class="mb-0">
+                                        <label class="form-label small">Próxima Nota (Número)</label>
+                                        <input type="number" class="form-control" id="fiscal-proxima-nota" value="1" min="1">
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="mb-0">
+                                        <label class="form-label small">Série</label>
+                                        <input type="number" class="form-control" id="fiscal-serie" value="1" min="1">
+                                    </div>
+                                </div>
                             </div>
                         </div>
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label class="form-label">Série</label>
-                                <input type="number" class="form-control" id="fiscal-serie" value="1">
+                    </div>
+
+                    <!-- Emissão Automática NFC-e -->
+                    <hr class="my-4">
+                    <div class="mb-3">
+                        <h6 class="fw-semibold text-secondary mb-2">
+                            <i class="fas fa-bolt me-2 text-warning"></i> Emissão Automática de NFC-e
+                        </h6>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="fiscal-auto-emitir" checked>
+                            <label class="form-check-label" for="fiscal-auto-emitir">
+                                Emitir NFC-e automaticamente ao receber pagamento via <strong>PIX</strong> ou <strong>Cartão</strong>
+                            </label>
+                        </div>
+                        <div class="text-muted small mt-1">Quando desativado, a nota fiscal precisará ser emitida manualmente.</div>
+                    </div>
+
+                    <!-- Envio Automático para Contador -->
+                    <hr class="my-4">
+                    <div class="mb-3">
+                        <h6 class="fw-semibold text-secondary mb-3">
+                            <i class="fas fa-paper-plane me-2 text-primary"></i> Envio Automático para Contador
+                        </h6>
+                        <div class="row g-3">
+                            <div class="col-md-5">
+                                <label class="form-label small">E-mail do Contador</label>
+                                <input type="email" class="form-control" id="fiscal-contador-email" placeholder="contador@escritorio.com.br">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small">Frequência de Envio</label>
+                                <select class="form-select" id="fiscal-contador-frequencia">
+                                    <option value="">Desativado</option>
+                                    <option value="mensal">Mensal (dia 1º)</option>
+                                    <option value="semanal">Semanal (segunda-feira)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4 d-flex align-items-end">
+                                <button class="btn btn-outline-primary btn-sm" onclick="enviarRelatorioManual()">
+                                    <i class="fas fa-paper-plane me-1"></i> Enviar Agora (teste)
+                                </button>
                             </div>
                         </div>
+                        <div id="contador-smtp-section" class="mt-3">
+                            <div class="alert alert-info py-2 px-3 mb-3 small">
+                                <i class="fas fa-info-circle me-1"></i>
+                                Configure o servidor SMTP para envio de e-mail. Deixe em branco para usar a configuração padrão do sistema.
+                            </div>
+                            <div class="row g-2">
+                                <div class="col-md-4">
+                                    <label class="form-label small">Servidor SMTP</label>
+                                    <input type="text" class="form-control form-control-sm" id="fiscal-smtp-host" placeholder="smtp.gmail.com">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label small">Porta</label>
+                                    <input type="number" class="form-control form-control-sm" id="fiscal-smtp-port" placeholder="587">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label small">Usuário SMTP</label>
+                                    <input type="text" class="form-control form-control-sm" id="fiscal-smtp-user" placeholder="email@gmail.com">
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label small">Senha SMTP</label>
+                                    <input type="password" class="form-control form-control-sm" id="fiscal-smtp-pass" placeholder="Senha ou App Password">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small">E-mail Remetente</label>
+                                    <input type="email" class="form-control form-control-sm" id="fiscal-smtp-from" placeholder="nfce@seurestaurante.com.br">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small">Nome Remetente</label>
+                                    <input type="text" class="form-control form-control-sm" id="fiscal-smtp-from-name" placeholder="Supremo Lanches">
+                                </div>
+                            </div>
+                        </div>
+                        <div id="contador-email-status" class="mt-2"></div>
                     </div>
 
                     <div class="row mt-3">
@@ -1132,33 +1191,6 @@ if ($tenant && $filial) {
                         </div>
                     </div>
                     
-                    <!-- Gestão de Notas Fiscais -->
-                    <hr class="my-4">
-                    <h6 class="mb-3">
-                        <i class="fas fa-receipt me-2"></i>
-                        Gestão de Notas Fiscais
-                    </h6>
-                    
-                    <div class="row">
-                        <div class="col-md-4">
-                            <button class="btn btn-primary" onclick="abrirGestaoNotasFiscais()">
-                                <i class="fas fa-list me-2"></i>
-                                Ver Notas Fiscais
-                            </button>
-                        </div>
-                        <div class="col-md-4">
-                            <button class="btn btn-success" onclick="criarNotaFiscalPedido()">
-                                <i class="fas fa-plus me-2"></i>
-                                Criar Nota de Pedido
-                            </button>
-                        </div>
-                        <div class="col-md-4">
-                            <button class="btn btn-outline-primary" onclick="abrirConfiguracaoAvancada()">
-                                <i class="fas fa-cog me-2"></i>
-                                Configuração Avançada
-                            </button>
-                        </div>
-                    </div>
                 </div>
 
                 <!-- Configurações de Sistema -->
@@ -1975,7 +2007,7 @@ if ($tenant && $filial) {
 
         // ===== WUZAPI FUNCTIONS =====
 
-        const TENANT_BUSINESS_NAME = <?php echo json_encode($tenant['nome'] ?? 'Divino Lanches'); ?>;
+        const TENANT_BUSINESS_NAME = <?php echo json_encode($tenant['nome'] ?? 'Meu estabelecimento'); ?>;
 
         function htmlCamposPromptIA(prefix = '', values = {}) {
             const assistantName = values.assistant_name || 'Assistente';
@@ -1994,7 +2026,7 @@ if ($tenant && $filial) {
                 </div>
                 <div class="mb-3 text-start">
                     <label class="form-label">Nome do estabelecimento</label>
-                    <input type="text" class="form-control" id="${prefix}aiBusinessName" value="${businessName}" placeholder="ex: Divino Lanches">
+                    <input type="text" class="form-control" id="${prefix}aiBusinessName" value="${businessName}" placeholder="ex: Meu Restaurante">
                 </div>
                 <div class="mb-3 text-start">
                     <label class="form-label">Tom de atendimento</label>
@@ -2035,11 +2067,291 @@ if ($tenant && $filial) {
             };
         }
 
+
+        // ===== WHATSAPP: ESCOLHA DO TIPO, API OFICIAL (META) VIA CONEXTBOT E TUTORIAL =====
+
+        const CONEXTBOT_URL_PADRAO = 'https://app.conext.click/api/v1';
+        const TEMPLATE_SUGERIDO = 'Olá! Mensagem do nosso atendimento:\n\n{{1}}\n\nResponda esta mensagem para falar com a gente.';
+
+        function escHtml(t) {
+            return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        function avisoWuzApiHtml() {
+            return `
+                <div class="alert alert-warning text-start" style="font-size:.9rem;">
+                    <strong><i class="fas fa-exclamation-triangle"></i> Atenção: você pode perder o número.</strong><br>
+                    O WuzAPI conecta como o WhatsApp Web (QR Code), que <b>não é um canal oficial</b>. A Meta está bloqueando
+                    esse tipo de conexão e o número pode ser <b>banido ou perdido de forma definitiva</b>. Se usar, prefira um
+                    número secundário, nunca o principal do negócio. Para o número principal, use a
+                    <b>API Oficial da Meta</b>.
+                </div>`;
+        }
+
+        function abrirEscolhaTipoInstancia() {
+            Swal.fire({
+                title: 'Como você quer conectar o WhatsApp?',
+                width: 720,
+                showConfirmButton: false,
+                showCloseButton: true,
+                html: `
+                    <div class="row g-3 text-start">
+                        <div class="col-md-6">
+                            <div class="border rounded p-3 h-100 d-flex flex-column" style="border-color: rgba(25,135,84,.6) !important;">
+                                <div class="mb-2"><span class="badge bg-success">Recomendado</span></div>
+                                <h6 class="mb-1"><i class="fas fa-shield-alt text-success"></i> API Oficial da Meta</h6>
+                                <p class="small text-muted flex-grow-1 mb-3">Pelo ConextBot. Número verificado, sem QR Code, sem risco de bloqueio por automação. Precisa de um plano no ConextBot e de uma chave de API.</p>
+                                <button class="btn btn-success w-100 mb-2" onclick="Swal.close(); abrirModalConextBot();">Usar API Oficial</button>
+                                <button class="btn btn-outline-success btn-sm w-100" onclick="Swal.close(); abrirTutorialMeta();"><i class="fas fa-book-open"></i> Ver o passo a passo</button>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="border rounded p-3 h-100 d-flex flex-column" style="border-color: rgba(255,193,7,.7) !important;">
+                                <div class="mb-2"><span class="badge bg-warning text-dark">Risco de bloqueio</span></div>
+                                <h6 class="mb-1"><i class="fas fa-qrcode text-warning"></i> WuzAPI (QR Code)</h6>
+                                <p class="small text-muted flex-grow-1 mb-3">Conecta lendo um QR Code, como o WhatsApp Web. A Meta está bloqueando essas conexões e <b>você pode perder o número</b>.</p>
+                                <button class="btn btn-outline-warning w-100" onclick="Swal.close(); abrirModalNovaCaixaEntrada();">Usar WuzAPI mesmo assim</button>
+                            </div>
+                        </div>
+                    </div>`
+            });
+        }
+
+        function camposTemplateHtml(prefix, cfg) {
+            cfg = cfg || {};
+            return `
+                <div class="mb-3 text-start">
+                    <label class="form-label">URL da API <small class="text-muted">(deixe como está)</small></label>
+                    <input type="text" class="form-control" id="${prefix}BaseUrl" value="${escHtml(cfg.base_url || CONEXTBOT_URL_PADRAO)}">
+                </div>
+                <div class="row g-2 mb-1 text-start">
+                    <div class="col-8">
+                        <label class="form-label">Template padrão <small class="text-muted">(opcional)</small></label>
+                        <input type="text" class="form-control" id="${prefix}Template" placeholder="ex: aviso_geral" value="${escHtml(cfg.template_padrao || '')}">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label">Idioma</label>
+                        <input type="text" class="form-control" id="${prefix}Idioma" value="${escHtml(cfg.idioma || 'pt_BR')}">
+                    </div>
+                </div>
+                <small class="form-text text-muted d-block text-start mb-2">
+                    A Meta só deixa o sistema escrever livremente até 24h depois da última mensagem do cliente. Para avisar primeiro
+                    (cobrança, pedido pronto...), é preciso um <b>template aprovado</b> com uma variável <code>{{1}}</code> no corpo:
+                    informe o nome dele aqui e o sistema passa a usá-lo quando o texto livre for recusado.
+                </small>`;
+        }
+
+        function abrirModalConextBot() {
+            Swal.fire({
+                title: 'Nova Instância · API Oficial da Meta',
+                width: 680,
+                html: `
+                    <div class="alert alert-light border text-start small">
+                        Ainda não tem a chave? <a href="#" onclick="abrirTutorialMeta(); return false;">Veja o passo a passo</a>
+                        (criar conta em <b>app.conext.click</b>, contratar o plano em Faturamento, conectar o número na Meta e gerar a API Key).
+                    </div>
+                    <div class="mb-3 text-start">
+                        <label class="form-label">Nome da instância</label>
+                        <input type="text" class="form-control" id="cbNome" placeholder="ex: atendimento_oficial">
+                    </div>
+                    <div class="mb-3 text-start">
+                        <label class="form-label">Número do WhatsApp (o mesmo conectado na Meta)</label>
+                        <input type="text" class="form-control" id="cbNumero" placeholder="5554999999999">
+                    </div>
+                    <div class="mb-3 text-start">
+                        <label class="form-label">Chave da API (API Key)</label>
+                        <input type="password" class="form-control" id="cbChave" placeholder="cxk_..." autocomplete="off">
+                        <small class="form-text text-muted">Gerada em app.conext.click &gt; <b>API e templates</b> &gt; clique no número &gt; aba <b>API Keys</b> &gt; <b>Nova Key</b>. Ela aparece uma única vez.</small>
+                    </div>
+                    ${camposTemplateHtml('cb', {})}
+                    ${htmlCamposPromptIA('cbIa')}
+                `,
+                showCancelButton: true,
+                confirmButtonText: 'Criar instância',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#198754',
+                preConfirm: () => {
+                    const v = id => (document.getElementById(id) || {}).value || '';
+                    if (!v('cbNome').trim() || !v('cbNumero').trim() || !v('cbChave').trim()) {
+                        Swal.showValidationMessage('Nome, número e chave da API são obrigatórios');
+                        return false;
+                    }
+                    if (!/^cxk_/.test(v('cbChave').trim())) {
+                        Swal.showValidationMessage('A chave deve começar com "cxk_"');
+                        return false;
+                    }
+                    return {
+                        action: 'criar_caixa_entrada_conextbot',
+                        instance_name: v('cbNome').trim(),
+                        phone_number: v('cbNumero').trim(),
+                        api_key: v('cbChave').trim(),
+                        base_url: v('cbBaseUrl').trim(),
+                        template_padrao: v('cbTemplate').trim(),
+                        idioma: v('cbIdioma').trim(),
+                        ...lerCamposPromptIA('cbIa')
+                    };
+                }
+            }).then(r => { if (r.isConfirmed) postConextBot(r.value, 'Instância criada! Clique em "Testar chave" e depois em "Enviar" com o seu número para conferir.'); });
+        }
+
+        function configurarConextBot(instanceId) {
+            fetch('mvc/ajax/configuracoes.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+                body: 'action=listar_caixas_entrada'
+            }).then(r => r.json()).then(data => {
+                const inst = (data.instances || []).find(i => Number(i.id) === Number(instanceId));
+                if (!inst || !inst.conextbot) { Swal.fire('Erro', 'Instância não encontrada', 'error'); return; }
+                Swal.fire({
+                    title: 'Configurar API Oficial · ' + escHtml(inst.instance_name),
+                    width: 640,
+                    html: `
+                        <div class="mb-3 text-start">
+                            <label class="form-label">Chave da API</label>
+                            <input type="password" class="form-control" id="cfChave" placeholder="Deixe em branco para manter (${escHtml(inst.conextbot.chave_final)})" autocomplete="off">
+                        </div>
+                        ${camposTemplateHtml('cf', inst.conextbot)}
+                    `,
+                    showCancelButton: true,
+                    confirmButtonText: 'Salvar',
+                    cancelButtonText: 'Cancelar',
+                    confirmButtonColor: '#198754',
+                    preConfirm: () => {
+                        const v = id => (document.getElementById(id) || {}).value || '';
+                        const chave = v('cfChave').trim();
+                        if (chave && !/^cxk_/.test(chave)) { Swal.showValidationMessage('A chave deve começar com "cxk_"'); return false; }
+                        return { action: 'salvar_conextbot', instance_id: instanceId, api_key: chave, base_url: v('cfBaseUrl').trim(), template_padrao: v('cfTemplate').trim(), idioma: v('cfIdioma').trim() };
+                    }
+                }).then(r => { if (r.isConfirmed) postConextBot(r.value, 'Configuração salva.'); });
+            });
+        }
+
+        function postConextBot(payload, mensagemOk) {
+            fetch('mvc/ajax/configuracoes.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+                body: new URLSearchParams(payload).toString()
+            }).then(r => r.text()).then(t => {
+                let d; try { d = JSON.parse(t); } catch (e) { Swal.fire('Erro', 'Resposta inválida do servidor.', 'error'); return; }
+                if (d.success) { Swal.fire('Pronto', mensagemOk, 'success'); carregarCaixasEntrada(); }
+                else { Swal.fire('Erro', d.message || d.error || 'Não foi possível salvar', 'error'); }
+            }).catch(() => Swal.fire('Erro', 'Falha de conexão', 'error'));
+        }
+
+        function copiarTexto(texto, btn) {
+            const ok = () => { if (btn) { const o = btn.innerHTML; btn.innerHTML = '<i class="fas fa-check"></i> Copiado'; setTimeout(() => btn.innerHTML = o, 1500); } };
+            if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(texto).then(ok); return; }
+            const ta = document.createElement('textarea'); ta.value = texto; document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); ok(); } catch (e) {} ta.remove();
+        }
+
+        // Cria no número (via API do ConextBot) o template padrão e envia para aprovação da Meta
+        function criarTemplatePadrao(instanceId) {
+            Swal.fire({
+                title: 'Criar o template padrão?',
+                html: `<div class="text-start small">
+                    A Meta só deixa o sistema falar <b>primeiro</b> com o cliente (cobrança, aviso de pedido, reserva...) usando um <b>template aprovado</b>.
+                    Isto cria o template <code>aviso_geral</code> (categoria Utilidade, português) com este texto e o envia para a Meta analisar:
+                    <pre class="border rounded p-2 mt-2 mb-2" style="white-space:pre-wrap; background:rgba(127,127,127,.1);">${escHtml(TEMPLATE_SUGERIDO)}</pre>
+                    A análise leva de <b>algumas horas a 72h</b>, e a Meta pode mudar a categoria. Se o template já existir, ele só é definido como padrão.
+                </div>`,
+                showCancelButton: true,
+                confirmButtonText: 'Criar e enviar para a Meta',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#198754',
+                showLoaderOnConfirm: true,
+                allowOutsideClick: () => !Swal.isLoading(),
+                preConfirm: () => fetch('mvc/ajax/configuracoes.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new URLSearchParams({ action: 'criar_template_conextbot', instance_id: instanceId, nome: 'aviso_geral' }).toString()
+                }).then((r) => r.json()).then((d) => {
+                    if (!d.success) throw new Error(d.message || d.error || 'Não foi possível criar o template');
+                    return d;
+                }).catch((e) => { Swal.showValidationMessage(e.message); return false; })
+            }).then((r) => {
+                if (r.isConfirmed && r.value) { Swal.fire({ icon: 'success', title: r.value.criado ? 'Enviado para a Meta' : 'Template padrão definido', text: r.value.message }); carregarCaixasEntrada(); }
+            });
+        }
+
+        function abrirTutorialMeta() {
+            const passo = (n, titulo, corpo) => `
+                <div class="d-flex gap-3 mb-3 text-start">
+                    <div class="flex-shrink-0 rounded-circle bg-success text-white d-flex align-items-center justify-content-center fw-bold" style="width:32px;height:32px;">${n}</div>
+                    <div class="flex-grow-1"><div class="fw-bold mb-1">${titulo}</div><div class="small">${corpo}</div></div>
+                </div>`;
+            Swal.fire({
+                title: 'WhatsApp Oficial (Meta) · passo a passo',
+                width: 880,
+                showCloseButton: true,
+                confirmButtonText: 'Entendi',
+                confirmButtonColor: '#198754',
+                html: `
+                    <div style="max-height:64vh; overflow:auto; padding-right:6px;">
+                        <div class="alert alert-info text-start small">
+                            Você vai usar o <b>ConextBot</b> (app.conext.click) como ponte oficial com a <b>Meta Cloud API</b>. O número fica homologado
+                            pela própria Meta: <b>sem QR Code e sem risco de bloqueio por automação</b>, com os limites de envio e o selo de qualidade
+                            geridos pela Meta. Não depende de celular ligado.
+                        </div>
+
+                        ${passo(1, 'Entrar no ConextBot', 'Acesse <a href="https://app.conext.click" target="_blank" rel="noopener">app.conext.click</a> e crie sua conta (ou entre com a que já tem).')}
+
+                        ${passo(2, 'Contratar um plano', 'No menu do ConextBot, abra <b>Faturamento</b> e contrate o plano. Conclua o pagamento antes de seguir.')}
+
+                        ${passo(3, 'Preparar o número e a conta na Meta', `
+                            <ul class="mb-0">
+                                <li>O número precisa <b>receber SMS ou ligação</b> (a Meta manda um código de confirmação).</li>
+                                <li>Ele <b>não pode estar ativo</b> no app WhatsApp ou WhatsApp Business do celular: se estiver, apague a conta dentro do app antes. E precisa estar <b>desconectado do WuzAPI</b> (delete a instância WuzAPI desse número).</li>
+                                <li>Tenha uma conta no <b>Gerenciador de Negócios</b> da Meta (business.facebook.com).</li>
+                                <li><b>Verificação de Negócio</b> (CNPJ e documentos): confirma a empresa e libera limites maiores de envio. É uma etapa separada, com prazo próprio da Meta, e é preciso concluí-la antes de enviar para números reais fora do modo de teste.</li>
+                            </ul>`)}
+
+                        ${passo(4, 'Conectar o número', `
+                            No ConextBot, abra <b>Números</b> (ou <b>API e templates</b>) e clique no botão verde <b>"Conectar Número"</b>, escolhendo a opção <b>WhatsApp Oficial (Meta)</b> e <b>"Conectar com Facebook"</b>.
+                            Entre com a conta do Gerenciador de Negócios e escolha (ou crie) a conta do WhatsApp Business (WABA) e o número comercial.
+                            O sistema registra o número, gera o PIN de 2 fatores e assina o webhook sozinho. O status vira <b>Conectado</b>.
+                            <div class="mt-2"><b>Alternativa manual</b> (se já tiver um token permanente): informe <i>Phone Number ID</i>, <i>WABA ID</i> (obrigatório: sem ele as mensagens recebidas não chegam) e o <i>Access Token</i> do app da Meta.</div>`)}
+
+                        ${passo(5, 'Gerar a chave da API', `
+                            No ConextBot, abra <b>API e templates</b> e clique no seu número para expandir. Na aba <b>API Keys</b>, clique em <b>Nova Key</b> e gere a chave (formato <code>cxk_…</code>).
+                            <div class="mt-1"><b>A chave completa aparece uma única vez:</b> copie e guarde em local seguro. Ela pertence àquele número: só envia pelo WhatsApp conectado a ele.</div>
+                            <div class="mt-1 text-muted">Endereço da API: <code>${CONEXTBOT_URL_PADRAO}</code> (já vem preenchido no formulário).</div>`)}
+
+                        ${passo(6, 'Cadastrar aqui e testar', `
+                            Clique em <b>Nova Instância &gt; API Oficial da Meta</b>: informe o nome, o número e cole a chave <code>cxk_...</code>. Depois, na instância:
+                            <ol class="mb-0 mt-1">
+                                <li><b>Testar chave:</b> confere a chave e mostra quantos templates estão aprovados (não envia nada).</li>
+                                <li><b>Enviar:</b> mande uma mensagem para o seu próprio número para confirmar.</li>
+                            </ol>`)}
+
+                        ${passo(7, 'Template padrão (para falar primeiro com o cliente)', `
+                            A Meta só aceita texto livre até <b>24h depois da última mensagem do cliente</b>. Para avisar primeiro (cobrança, pedido, reserva...) é preciso um <b>template aprovado</b>.
+                            <ul class="mb-2 mt-1">
+                                <li><b>Mais fácil:</b> na instância, clique em <b>Template padrão</b>. O Divino cria o <code>aviso_geral</code> (Utilidade, português) no seu número e o envia para a Meta.</li>
+                                <li><b>Ou pelo ConextBot:</b> em <b>API e templates</b>, expanda o número e use a aba <b>Templates</b> para criar um com este corpo (uma variável <code>{{1}}</code> entre dois trechos de texto: a Meta não aceita corpo que comece ou termine na variável). O nome usa só minúsculas, números e <code>_</code>:</li>
+                            </ul>
+                            <pre class="border rounded p-2 mb-1" style="white-space:pre-wrap; background:rgba(127,127,127,.1);">${escHtml(TEMPLATE_SUGERIDO)}</pre>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="copiarTexto(TEMPLATE_SUGERIDO, this)"><i class="fas fa-copy"></i> Copiar texto</button>
+                            <div class="mt-2">A análise da Meta leva de <b>algumas horas a 72h</b> e ela pode mudar a categoria. Situações possíveis: <b>Aprovado</b>, <b>Em análise</b>, <b>Rejeitado</b> e <b>Pausado</b>. Use <b>Testar chave</b> para ver a situação do seu template padrão.</div>`)}
+
+                        <div class="alert alert-warning text-start small mt-3 mb-2">
+                            <b>Bom saber:</b>
+                            <ul class="mb-0">
+                                <li><b>Custos:</b> as mensagens são cobradas <b>pela Meta, na conta do WhatsApp Business</b> do seu estabelecimento. Cadastre a forma de pagamento lá. Se houver pendência de pagamento, a Meta <b>bloqueia o envio</b> (erro 131042) até regularizar; o ConextBot avisa no painel e o Divino mostra a mensagem ao tentar enviar.</li>
+                                <li><b>Limites e qualidade:</b> o limite diário de envio e a qualidade do número aparecem no ConextBot, em <b>Números</b>.</li>
+                                <li><b>Respostas dos clientes:</b> chegam ao ConextBot (webhook da chave). Por esta via o Divino Delivery <b>envia</b> as mensagens (pedidos, cobrança, reservas). A IA de atendimento do Divino responde hoje pelas instâncias WuzAPI.</li>
+                            </ul>
+                        </div>
+                    </div>`
+            });
+        }
+
         function abrirModalNovaCaixaEntrada() {
             Swal.fire({
-                title: 'Nova Instância WhatsApp',
+                title: 'Nova Instância WhatsApp (WuzAPI)',
                 width: 650,
                 html: `
+                    ${avisoWuzApiHtml()}
                     <div class="mb-3 text-start">
                         <label class="form-label">Nome da Instância</label>
                         <input type="text" class="form-control" id="nomeCaixaEntrada" placeholder="ex: atendimento_loja1">
@@ -2123,13 +2435,37 @@ if ($tenant && $filial) {
                 const statusText = instance.status === 'connected' ? 'Conectado' : 'Desconectado';
                 const ignoreStock = !!(instance.ai_config && instance.ai_config.ignore_stock);
                 
+                const ehMeta = instance.provider === 'conextbot';
+                const nomeJs = String(instance.instance_name).replace(/'/g, "\\'");
+                const selo = ehMeta
+                    ? '<span class="badge bg-success mb-1"><i class="fas fa-shield-alt"></i> API Oficial (Meta)</span>'
+                    : '<span class="badge bg-warning text-dark mb-1" title="Conexão por QR Code: a Meta pode bloquear e você pode perder o número"><i class="fas fa-exclamation-triangle"></i> WuzAPI · pode perder o número</span>';
+                const botoes = ehMeta
+                    ? `<button class="btn btn-sm btn-outline-secondary me-1" onclick="configurarPromptIA(${instance.id}, '${nomeJs}')"><i class="fas fa-robot"></i> IA</button>
+                       <button class="btn btn-sm btn-outline-primary me-1" onclick="configurarConextBot(${instance.id})"><i class="fas fa-key"></i> Configurar</button>
+                       <button class="btn btn-sm btn-outline-info me-1" onclick="sincronizarStatus('${nomeJs}', ${instance.id})"><i class="fas fa-check-circle"></i> Testar chave</button>
+                       <button class="btn btn-sm btn-outline-secondary me-1" onclick="criarTemplatePadrao(${instance.id})" title="Cria e envia para a Meta o template usado para falar primeiro com o cliente"><i class="fas fa-file-lines"></i> Template padrão</button>
+                       <button class="btn btn-sm btn-outline-success me-1" onclick="enviarMensagem('${nomeJs}', ${instance.id})"><i class="fas fa-paper-plane"></i> Enviar</button>
+                       <button class="btn btn-sm btn-outline-danger" onclick="deletarCaixaEntrada('${nomeJs}', ${instance.id})"><i class="fas fa-trash"></i> Deletar</button>`
+                    : `<button class="btn btn-sm btn-outline-secondary me-1" onclick="configurarPromptIA(${instance.id}, '${nomeJs}')"><i class="fas fa-robot"></i> IA</button>
+                       <button class="btn btn-sm btn-outline-primary me-1" onclick="conectarCaixaEntrada('${instance.instance_name}', ${instance.id})"><i class="fas fa-qrcode"></i> Conectar</button>
+                       <button class="btn btn-sm btn-outline-info me-1" onclick="sincronizarStatus('${instance.instance_name}', ${instance.id})"><i class="fas fa-sync"></i> Sync</button>
+                       <button class="btn btn-sm btn-outline-success me-1" onclick="enviarMensagem('${instance.instance_name}', ${instance.id})"><i class="fas fa-paper-plane"></i> Enviar</button>
+                       <button class="btn btn-sm btn-outline-secondary me-1" onclick="verStatusInstancia('${instance.instance_name}', ${instance.id})"><i class="fas fa-info-circle"></i> Status</button>
+                       <button class="btn btn-sm btn-outline-danger" onclick="deletarCaixaEntrada('${instance.instance_name}', ${instance.id})"><i class="fas fa-trash"></i> Deletar</button>`;
+                const infoMeta = ehMeta && instance.conextbot
+                    ? `<small class="text-muted d-block" style="font-size:11px;">Chave ${instance.conextbot.chave_final || '—'}${instance.conextbot.template_padrao ? ' · template: ' + instance.conextbot.template_padrao : ' · sem template padrão'}</small>`
+                    : '';
+
                 html += `
                     <div class="card mb-2">
                         <div class="card-body">
                             <div class="row align-items-center">
                                 <div class="col-md-3">
+                                    ${selo}
                                     <h6 class="mb-1">${instance.instance_name}</h6>
                                     <small class="text-muted">${instance.phone_number}</small>
+                                    ${infoMeta}
                                 </div>
                                 <div class="col-md-3">
                                     <span class="badge bg-${statusClass}">${statusText}</span>
@@ -2146,24 +2482,7 @@ if ($tenant && $filial) {
                                     </small>
                                 </div>
                                 <div class="col-md-6 text-end">
-                                    <button class="btn btn-sm btn-outline-secondary me-1" onclick="configurarPromptIA(${instance.id}, '${instance.instance_name.replace(/'/g, "\\'")}')">
-                                        <i class="fas fa-robot"></i> IA
-                                    </button>
-                                    <button class="btn btn-sm btn-outline-primary me-1" onclick="conectarCaixaEntrada('${instance.instance_name}', ${instance.id})">
-                                        <i class="fas fa-qrcode"></i> Conectar
-                                    </button>
-                                    <button class="btn btn-sm btn-outline-info me-1" onclick="sincronizarStatus('${instance.instance_name}', ${instance.id})">
-                                        <i class="fas fa-sync"></i> Sync
-                                    </button>
-                                    <button class="btn btn-sm btn-outline-success me-1" onclick="enviarMensagem('${instance.instance_name}', ${instance.id})">
-                                        <i class="fas fa-paper-plane"></i> Enviar
-                                    </button>
-                                    <button class="btn btn-sm btn-outline-secondary me-1" onclick="verStatusInstancia('${instance.instance_name}', ${instance.id})">
-                                        <i class="fas fa-info-circle"></i> Status
-                                    </button>
-                                    <button class="btn btn-sm btn-outline-danger" onclick="deletarCaixaEntrada('${instance.instance_name}', ${instance.id})">
-                                        <i class="fas fa-trash"></i> Deletar
-                                    </button>
+                                    ${botoes}
                                 </div>
                             </div>
                         </div>
@@ -2496,7 +2815,7 @@ if ($tenant && $filial) {
                 if (data.success) {
                     Swal.fire({
                         title: 'Status Sincronizado!',
-                        text: `Status atualizado para: ${data.status}`,
+                        text: data.message || `Status atualizado para: ${data.status}`,
                         icon: 'success',
                         confirmButtonText: 'OK'
                     }).then(() => {
@@ -2523,7 +2842,7 @@ if ($tenant && $filial) {
                     </div>
                     <div class="mb-3">
                         <label for="message_text" class="form-label">Mensagem</label>
-                        <textarea id="message_text" class="form-control" rows="4" placeholder="Digite sua mensagem aqui...">Olá! Esta é uma mensagem de teste do sistema Divino Lanches via WuzAPI.</textarea>
+                        <textarea id="message_text" class="form-control" rows="4" placeholder="Digite sua mensagem aqui...">Olá! Esta é uma mensagem de teste do sistema Divino Delivery.</textarea>
                     </div>
                 `,
                 showCancelButton: true,
@@ -3397,8 +3716,28 @@ if ($tenant && $filial) {
                         }
                         
                         if (info.certificado_vencimento) {
-                            document.getElementById('certificado-status').innerHTML = 
+                            document.getElementById('certificado-status').innerHTML =
                                 `<span class="text-success"><i class="fas fa-check-circle"></i> Certificado configurado (Vencimento: ${info.certificado_vencimento})</span>`;
+                        }
+
+                        // Contador / SMTP
+                        if (info.auto_emitir_nfce !== undefined) document.getElementById('fiscal-auto-emitir').checked = info.auto_emitir_nfce;
+
+                        if (info.contador_email)      document.getElementById('fiscal-contador-email').value      = info.contador_email;
+                        if (info.contador_frequencia) document.getElementById('fiscal-contador-frequencia').value = info.contador_frequencia;
+                        if (info.smtp_host)           document.getElementById('fiscal-smtp-host').value           = info.smtp_host;
+                        if (info.smtp_port)           document.getElementById('fiscal-smtp-port').value           = info.smtp_port;
+                        if (info.smtp_user)           document.getElementById('fiscal-smtp-user').value           = info.smtp_user;
+                        if (info.smtp_pass)           document.getElementById('fiscal-smtp-pass').value           = info.smtp_pass;
+                        if (info.smtp_from)           document.getElementById('fiscal-smtp-from').value           = info.smtp_from;
+                        if (info.smtp_from_name)      document.getElementById('fiscal-smtp-from-name').value      = info.smtp_from_name;
+                        if (info.contador_email)      document.getElementById('contador-smtp-section').style.display = '';
+                        if (info.contador_frequencia) {
+                            const freq = info.contador_frequencia;
+                            const label = freq === 'mensal' ? 'Mensal (dia 1º)' : freq === 'semanal' ? 'Semanal (segunda-feira)' : '';
+                            const hist = info.ultimo_envio ? ` • Último envio: ${info.ultimo_envio}` : '';
+                            document.getElementById('contador-email-status').innerHTML =
+                                `<span class="text-success small"><i class="fas fa-check-circle me-1"></i>${label} ativado${hist}</span>`;
                         }
                     }
                 }
@@ -3493,6 +3832,15 @@ if ($tenant && $filial) {
                 csc_id: document.getElementById('fiscal-csc-id').value,
                 proxima_nota: document.getElementById('fiscal-proxima-nota').value,
                 serie: document.getElementById('fiscal-serie').value,
+                auto_emitir_nfce:    document.getElementById('fiscal-auto-emitir').checked,
+                contador_email:      document.getElementById('fiscal-contador-email').value,
+                contador_frequencia: document.getElementById('fiscal-contador-frequencia').value,
+                smtp_host:           document.getElementById('fiscal-smtp-host').value,
+                smtp_port:           document.getElementById('fiscal-smtp-port').value,
+                smtp_user:           document.getElementById('fiscal-smtp-user').value,
+                smtp_pass:           document.getElementById('fiscal-smtp-pass').value,
+                smtp_from:           document.getElementById('fiscal-smtp-from').value,
+                smtp_from_name:      document.getElementById('fiscal-smtp-from-name').value,
                 endereco: {
                     logradouro: document.getElementById('fiscal-logradouro').value,
                     numero: document.getElementById('fiscal-numero').value,
@@ -3529,6 +3877,49 @@ if ($tenant && $filial) {
             .catch(error => {
                 console.error('Erro:', error);
                 Swal.fire('Erro', 'Erro na comunicação', 'error');
+            });
+        }
+
+        // Mostra/oculta seção SMTP quando e-mail é preenchido
+        document.addEventListener('DOMContentLoaded', () => {
+            const emailInput = document.getElementById('fiscal-contador-email');
+            if (emailInput) {
+                emailInput.addEventListener('input', () => {
+                    document.getElementById('contador-smtp-section').style.display =
+                        emailInput.value.trim() ? '' : 'none';
+                });
+            }
+        });
+
+        function enviarRelatorioManual() {
+            const email = document.getElementById('fiscal-contador-email').value.trim();
+            if (!email) { Swal.fire('Atenção', 'Informe o e-mail do contador antes.', 'warning'); return; }
+            Swal.fire({
+                title: 'Enviar relatório agora?',
+                html: `Será enviado o relatório do <strong>mês atual</strong> para <strong>${email}</strong>.`,
+                icon: 'question', showCancelButton: true,
+                confirmButtonText: 'Enviar', cancelButtonText: 'Cancelar'
+            }).then(r => {
+                if (!r.isConfirmed) return;
+                Swal.fire({ title: 'Enviando...', text: 'Pode levar até 30 segundos...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+                const controller = new AbortController();
+                const timeoutId  = setTimeout(() => controller.abort(), 35000);
+                fetch('mvc/ajax/fiscal_info.php?action=enviar_relatorio_contador', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ tenant_id: <?php echo $tenant['id']; ?> }),
+                    signal: controller.signal
+                })
+                .then(r => { clearTimeout(timeoutId); return r.json(); })
+                .then(d => {
+                    if (d.success) Swal.fire('Enviado!', d.message || 'Relatório enviado com sucesso.', 'success');
+                    else           Swal.fire('Erro', d.error || 'Falha ao enviar.', 'error');
+                })
+                .catch(e => {
+                    clearTimeout(timeoutId);
+                    const msg = e.name === 'AbortError' ? 'Tempo esgotado. Verifique as configurações de SMTP e tente novamente.' : 'Falha de comunicação.';
+                    Swal.fire('Erro', msg, 'error');
+                });
             });
         }
 
@@ -3664,7 +4055,7 @@ if ($tenant && $filial) {
 
         // Abrir gestão de notas fiscais
         function abrirGestaoNotasFiscais() {
-            window.open('index.php?view=asaas_config', '_blank');
+            window.location.href = 'index.php?view=notas_fiscais';
         }
 
         // Criar nota fiscal de pedido

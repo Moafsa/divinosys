@@ -13,7 +13,8 @@ class PixInvoiceHelper
         string $nomeCliente = '',
         string $telefoneCliente = '',
         string $descricao = '',
-        string $cpfCnpj = ''
+        string $cpfCnpj = '',
+        string $email = ''
     ): array {
         require_once __DIR__ . '/../../mvc/model/AsaasInvoice.php';
 
@@ -95,6 +96,10 @@ class PixInvoiceHelper
         $clienteAsaasId = null;
         $lastError = '';
         $cpf = preg_replace('/[^0-9]/', '', $cpfCnpj);
+        $email = trim($email);
+        if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $email = '';
+        }
 
         if ($mobilePhone !== '') {
             $search = $request('GET', '/customers?mobilePhone=' . urlencode($mobilePhone));
@@ -111,6 +116,9 @@ class PixInvoiceHelper
             ];
             if (strlen($cpf) === 11 || strlen($cpf) === 14) {
                 $customerData['cpfCnpj'] = $cpf;
+            }
+            if ($email !== '') {
+                $customerData['email'] = $email;
             }
             $created = $request('POST', '/customers', $customerData);
             if (!empty($created['success']) && !empty($created['data']['id'])) {
@@ -134,12 +142,18 @@ class PixInvoiceHelper
             return ['success' => false, 'message' => $msg];
         }
 
-        if (strlen($cpf) === 11 || strlen($cpf) === 14) {
-            $request('PUT', '/customers/' . $clienteAsaasId, [
+        if (strlen($cpf) === 11 || strlen($cpf) === 14 || $email !== '') {
+            $updateCustomer = [
                 'name' => $nome,
-                'cpfCnpj' => $cpf,
                 'mobilePhone' => $mobilePhone ?: '54999999999',
-            ]);
+            ];
+            if (strlen($cpf) === 11 || strlen($cpf) === 14) {
+                $updateCustomer['cpfCnpj'] = $cpf;
+            }
+            if ($email !== '') {
+                $updateCustomer['email'] = $email;
+            }
+            $request('PUT', '/customers/' . $clienteAsaasId, $updateCustomer);
         }
 
         $host = $_ENV['APP_URL'] ?? getenv('APP_URL') ?: 'https://divsys.conext.click';

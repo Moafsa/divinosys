@@ -417,6 +417,11 @@ class WuzAPIManager
      */
     public function syncInstanceStatus($instanceId) 
     {
+        require_once __DIR__ . '/ConextBotManager.php';
+        if (ConextBotManager::instanciaUsaConextBot($instanceId)) {
+            return (new ConextBotManager())->verificar($instanceId);
+        }
+
         try {
             $statusResponse = $this->getInstanceStatus($instanceId);
             
@@ -538,6 +543,12 @@ class WuzAPIManager
      */
     public function sendMessage($instanceId, $phoneNumber, $message) 
     {
+        // instância do WhatsApp Oficial (Meta) via ConextBot: todos os envios do sistema passam por aqui
+        require_once __DIR__ . '/ConextBotManager.php';
+        if (ConextBotManager::instanciaUsaConextBot($instanceId)) {
+            return (new ConextBotManager())->enviarTexto($instanceId, (string)$phoneNumber, (string)$message);
+        }
+
         try {
             // Format phone number to E.164 before sending
             $formattedPhone = $this->formatPhoneNumber($phoneNumber);
@@ -599,6 +610,11 @@ class WuzAPIManager
      */
     public function sendFile($instanceId, $phoneNumber, $fileUrl, $fileName, $caption = '') 
     {
+        require_once __DIR__ . '/ConextBotManager.php';
+        if (ConextBotManager::instanciaUsaConextBot($instanceId)) {
+            return (new ConextBotManager())->enviarArquivo($instanceId, (string)$phoneNumber, (string)$fileUrl, (string)$fileName, (string)$caption);
+        }
+
         try {
             // Format phone number to E.164 before sending
             $formattedPhone = $this->formatPhoneNumber($phoneNumber);

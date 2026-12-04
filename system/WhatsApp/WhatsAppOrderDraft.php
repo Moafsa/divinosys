@@ -15,7 +15,10 @@ class WhatsAppOrderDraft
             'troco_para' => null,
             'pedido_id' => null,
             'cpf' => '',
+            'email' => '',
             'pending_payment' => '',
+            'pix_missing_field' => '',
+            'last_menu' => [],
             'itens' => [],
         ];
     }
@@ -38,7 +41,10 @@ class WhatsAppOrderDraft
             'troco_para' => isset($raw['troco_para']) ? (float) $raw['troco_para'] : null,
             'pedido_id' => isset($raw['pedido_id']) ? (int) $raw['pedido_id'] : null,
             'cpf' => (string) ($raw['cpf'] ?? ''),
+            'email' => (string) ($raw['email'] ?? ''),
             'pending_payment' => (string) ($raw['pending_payment'] ?? ''),
+            'pix_missing_field' => (string) ($raw['pix_missing_field'] ?? ''),
+            'last_menu' => is_array($raw['last_menu'] ?? null) ? $raw['last_menu'] : [],
             'itens' => is_array($raw['itens'] ?? null) ? $raw['itens'] : [],
         ];
     }
@@ -76,6 +82,38 @@ class WhatsAppOrderDraft
         ];
 
         return $draft;
+    }
+
+    public static function saveMenu(array $draft, string $tipo, array $itens): array
+    {
+        $draft['last_menu'] = [
+            'tipo' => $tipo,
+            'itens' => array_values($itens),
+            'saved_at' => time(),
+        ];
+
+        return $draft;
+    }
+
+    public static function pickMenuItem(array $draft, int $numero): ?array
+    {
+        $itens = $draft['last_menu']['itens'] ?? [];
+        if (empty($itens)) {
+            return null;
+        }
+
+        foreach ($itens as $item) {
+            if ((int) ($item['index'] ?? 0) === $numero) {
+                return $item;
+            }
+        }
+
+        $idx = $numero - 1;
+        if ($idx >= 0 && $idx < count($itens)) {
+            return $itens[$idx];
+        }
+
+        return null;
     }
 
     public static function isReadyForConfirmation(array $draft): bool
@@ -116,6 +154,56 @@ class WhatsAppOrderDraft
         }
 
         return round($total, 2);
+    }
+
+    public static function hasBeverageIncluded(array $draft): bool
+    {
+        $drinkKeywords = [
+            'coca', 'refriger', 'refri', 'guaran', 'sprite', 'fanta', 'pepsi', 'schweppes',
+            'suco', 'cervej', 'chopp', 'chope', 'agua', 'água', 'energ', 'monster',
+            'brahma', 'heinek', 'amstel', 'antarct', 'frukito', 'vinho', 'lata', '600ml', '2l',
+        ];
+
+        foreach ($draft['itens'] ?? [] as $item) {
+            $nome = mb_strtolower(trim((string) ($item['nome'] ?? '')));
+            if ($nome === '') {
+                continue;
+            }
+
+            $isCombo = str_contains($nome, 'combo');
+            $comboHasDrink = $isCombo && (
+                str_contains($nome, 'coca')
+                || str_contains($nome, 'lata')
+                || str_contains($nome, 'refri')
+                || str_contains($nome, '600')
+                || str_contains($nome, '2l')
+                || str_contains($nome, 'guaran')
+            );
+
+            if ($comboHasDrink) {
+                return true;
+            }
+
+            if (!$isCombo) {
+                foreach ($drinkKeywords as $kw) {
+                    if (str_contains($nome, $kw)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public static function draftMeta(array $draft): array
+    {
+        $incluiBebida = self::hasBeverageIncluded($draft);
+
+        return [
+            'inclui_bebida' => $incluiBebida,
+            'perguntar_bebida' => !$incluiBebida && !empty($draft['itens']),
+        ];
     }
 
     public static function summaryText(array $draft): string

@@ -21,7 +21,7 @@
             </div>
             <div class="ai-info">
                 <h6 class="mb-0">Assistente IA</h6>
-                <small class="text-muted">Divino Lanches</small>
+                <small class="text-muted">Divino Delivery</small>
             </div>
             <div class="ai-actions">
                 <button class="btn btn-sm btn-outline-light" id="clearChatBtn" title="Limpar conversa">
@@ -498,7 +498,7 @@ class AIChatWidget {
     }
 
     addWelcomeMessage() {
-        this.addMessage('ai', 'Olá! Sou seu assistente IA para o sistema Divino Lanches. Posso ajudar você a gerenciar produtos, ingredientes, pedidos e muito mais. Como posso ajudar?');
+        this.addMessage('ai', 'Olá! Sou seu assistente IA para o sistema Divino Delivery. Posso ajudar você a gerenciar produtos, ingredientes, pedidos e muito mais. Como posso ajudar?');
     }
     
     renderMessageToDOM(sender, content, attachments = []) {

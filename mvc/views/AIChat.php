@@ -374,7 +374,7 @@ if ($tenant && $filial) {
                             <i class="fas fa-robot"></i>
                         </div>
                         <div>
-                            <h2 class="mb-2">Assistente IA Divino Lanches</h2>
+                            <h2 class="mb-2">Assistente IA Divino Delivery</h2>
                             <p class="mb-0 text-muted">Sua inteligência artificial para gerenciar produtos, pedidos e muito mais!</p>
                             <small class="text-muted">Bem-vindo, <?php echo htmlspecialchars($user['login'] ?? 'admin'); ?>!</small>
                         </div>
@@ -437,7 +437,7 @@ if ($tenant && $filial) {
                     </div>
                     <div>
                         <h5 class="mb-0">Assistente IA</h5>
-                        <small>Divino Lanches - Sempre online</small>
+                        <small>Divino Delivery - Sempre online</small>
                     </div>
                 </div>
                 <div class="ai-actions">
@@ -581,7 +581,7 @@ if ($tenant && $filial) {
             }
 
             addWelcomeMessage() {
-                this.addMessage('ai', `Olá! Sou seu assistente IA para o sistema Divino Lanches. 
+                this.addMessage('ai', `Olá! Sou seu assistente IA para o sistema Divino Delivery. 
 
 Posso ajudar você a:
 
