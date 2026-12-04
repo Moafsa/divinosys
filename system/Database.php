@@ -54,6 +54,9 @@ class Database
                 $options
             );
 
+            // Alinha o timezone do PostgreSQL com o PHP (America/Sao_Paulo)
+            $this->connection->exec("SET timezone = 'America/Sao_Paulo'");
+
         } catch (PDOException $e) {
             error_log('Database connection failed: ' . $e->getMessage());
             throw new \Exception('Database connection failed');

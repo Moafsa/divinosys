@@ -18,6 +18,8 @@ require_once __DIR__ . '/../../system/Database.php';
 require_once __DIR__ . '/../../system/Session.php';
 require_once __DIR__ . '/../../system/Middleware/SubscriptionCheck.php';
 require_once __DIR__ . '/../../system/Storage/MinIO.php';
+require_once __DIR__ . '/../../system/IngredienteHelper.php';
+require_once __DIR__ . '/../../system/CategoriaHelper.php';
 
 try {
     // Conectar ao banco
@@ -70,6 +72,30 @@ try {
                 ORDER BY nome
             ");
 
+            // Na tela de pedido, só oferece os adicionais permitidos para a categoria do produto
+            if (($_POST['contexto'] ?? $_GET['contexto'] ?? '') === 'pedido') {
+                $opcCfg = ['modo' => 'auto', 'ids' => []];
+                if (!empty($produto['categoria_id'])) {
+                    try {
+                        $linhaCat = $db->fetch("SELECT nome, opcionais FROM categorias WHERE id = ?", [$produto['categoria_id']]);
+                        if ($linhaCat) {
+                            $opcCfg = \System\CategoriaHelper::opcionaisEfetivos($linhaCat['opcionais'], $linhaCat['nome']);
+                        }
+                    } catch (\Exception $e) {
+                        // coluna ainda não criada: regra geral
+                    }
+                }
+                $todosIngredientes = array_values(array_filter($todosIngredientes, function ($ing) use ($opcCfg) {
+                    if ($opcCfg['modo'] === 'nenhum') {
+                        return false;
+                    }
+                    if ($opcCfg['modo'] === 'escolher') {
+                        return in_array((int)$ing['id'], $opcCfg['ids'], true);
+                    }
+                    return \System\IngredienteHelper::oferecidoComoAdicional($ing);
+                }));
+            }
+
             echo json_encode([
                 'success' => true, 
                 'produto' => $produto, 
@@ -107,6 +133,7 @@ try {
                 throw new Exception('Ingrediente não encontrado');
             }
             
+            $ingrediente['oferecer_adicional_efetivo'] = \System\IngredienteHelper::oferecidoComoAdicional($ingrediente);
             echo json_encode(['success' => true, 'ingrediente' => $ingrediente]);
             break;
             
@@ -509,6 +536,90 @@ try {
             }
             break;
             
+        case 'buscar_opcionais_categoria':
+            $idCat = (int)($_POST['id'] ?? $_GET['id'] ?? 0);
+            \System\CategoriaHelper::garantirColunaOpcionais($db);
+            $cat = $db->fetch("SELECT id, nome, opcionais FROM categorias WHERE id = ? AND tenant_id = $tenantId AND filial_id = $filialId", [$idCat]);
+            if (!$cat) {
+                throw new Exception('Categoria não encontrada');
+            }
+            $cfgOpc = \System\CategoriaHelper::lerOpcionais($cat['opcionais']);
+            $padraoBebida = \System\CategoriaHelper::opcionaisEfetivos($cat['opcionais'], $cat['nome'])['padrao_bebida'];
+            $listaIngs = $db->fetchAll(
+                "SELECT id, nome, tipo, preco_adicional FROM ingredientes
+                 WHERE tenant_id = ? AND (filial_id = ? OR filial_id IS NULL)
+                   AND COALESCE(disponivel, true) = true AND COALESCE(ativo, true) = true
+                 ORDER BY nome",
+                [$tenantId, $filialId]
+            );
+            echo json_encode([
+                'success' => true,
+                'categoria' => ['id' => (int)$cat['id'], 'nome' => $cat['nome']],
+                'modo' => $cfgOpc['modo'],
+                'ids' => $cfgOpc['ids'],
+                'padrao_bebida' => $padraoBebida,
+                'ingredientes' => $listaIngs,
+            ]);
+            break;
+
+        case 'salvar_opcionais_categoria':
+            $idCat = (int)($_POST['id'] ?? 0);
+            $modoOpc = $_POST['modo'] ?? 'auto';
+            $idsOpc = json_decode($_POST['ids'] ?? '[]', true);
+            if (!in_array($modoOpc, ['auto', 'nenhum', 'escolher'], true)) {
+                throw new Exception('Modo inválido');
+            }
+            \System\CategoriaHelper::garantirColunaOpcionais($db);
+            $cat = $db->fetch("SELECT id FROM categorias WHERE id = ? AND tenant_id = $tenantId AND filial_id = $filialId", [$idCat]);
+            if (!$cat) {
+                throw new Exception('Categoria não encontrada');
+            }
+            if ($modoOpc === 'escolher') {
+                $idsOpc = is_array($idsOpc) ? array_values(array_unique(array_map('intval', $idsOpc))) : [];
+                if ($idsOpc) {
+                    $marcas = implode(',', array_fill(0, count($idsOpc), '?'));
+                    $validos = $db->fetchAll(
+                        "SELECT id FROM ingredientes WHERE tenant_id = ? AND (filial_id = ? OR filial_id IS NULL) AND id IN ($marcas)",
+                        array_merge([$tenantId, $filialId], $idsOpc)
+                    );
+                    $idsOpc = array_map('intval', array_column($validos, 'id'));
+                }
+                if (!$idsOpc) {
+                    $modoOpc = 'nenhum';
+                }
+            }
+            if ($modoOpc === 'auto') {
+                $db->query("UPDATE categorias SET opcionais = NULL WHERE id = ? AND tenant_id = $tenantId AND filial_id = $filialId", [$idCat]);
+            } else {
+                $json = json_encode($modoOpc === 'nenhum' ? [] : array_values($idsOpc));
+                $db->query("UPDATE categorias SET opcionais = ?::jsonb WHERE id = ? AND tenant_id = $tenantId AND filial_id = $filialId", [$json, $idCat]);
+            }
+            $resumo = \System\CategoriaHelper::lerOpcionais($modoOpc === 'auto' ? null : ($modoOpc === 'nenhum' ? [] : $idsOpc));
+            echo json_encode(['success' => true, 'message' => 'Opcionais salvos', 'modo' => $resumo['modo'], 'total' => count($resumo['ids'])]);
+            break;
+
+        case 'reordenar_categorias':
+            $idsOrdem = json_decode($_POST['ordem'] ?? '[]', true);
+            if (!is_array($idsOrdem) || empty($idsOrdem)) {
+                throw new Exception('Ordem inválida');
+            }
+            \System\CategoriaHelper::garantirColunaOrdem($db);
+            $db->query("BEGIN");
+            try {
+                foreach (array_values($idsOrdem) as $posicao => $idCategoria) {
+                    $db->query(
+                        "UPDATE categorias SET ordem = ? WHERE id = ? AND tenant_id = $tenantId AND filial_id = $filialId",
+                        [$posicao + 1, (int)$idCategoria]
+                    );
+                }
+                $db->query("COMMIT");
+            } catch (\Throwable $e) {
+                $db->query("ROLLBACK");
+                throw $e;
+            }
+            echo json_encode(['success' => true, 'message' => 'Ordem salva']);
+            break;
+
         case 'excluir_categoria':
             $id = $_POST['id'] ?? $_GET['id'] ?? '';
             
@@ -526,10 +637,13 @@ try {
             $descricao = $_POST['descricao'] ?? '';
             $precoAdicional = $_POST['preco_adicional'] ?? 0;
             $ativo = $_POST['ativo'] ?? 0;
+            $oferecerAdicional = !empty($_POST['oferecer_adicional']) ? 1 : 0;
             
             if (empty($nome)) {
                 throw new Exception('Nome do ingrediente é obrigatório');
             }
+
+            \System\IngredienteHelper::garantirColuna($db);
             
             if (empty($ingredienteId)) {
                 // Criar novo ingrediente
@@ -551,17 +665,17 @@ try {
                     break;
                 }
                 $db->query("
-                    INSERT INTO ingredientes (nome, descricao, preco_adicional, ativo, tenant_id, filial_id) 
-                    VALUES (?, ?, ?, ?, ?, ?)
-                ", [$nome, $descricao, $precoAdicional, $ativo, $tenantId, $filialIdToUse]);
+                    INSERT INTO ingredientes (nome, descricao, preco_adicional, ativo, oferecer_adicional, tenant_id, filial_id) 
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                ", [$nome, $descricao, $precoAdicional, $ativo, $oferecerAdicional, $tenantId, $filialIdToUse]);
                 echo json_encode(['success' => true, 'message' => 'Ingrediente criado com sucesso!']);
             } else {
                 // Atualizar ingrediente existente
                 $db->query("
                     UPDATE ingredientes 
-                    SET nome = ?, descricao = ?, preco_adicional = ?, ativo = ? 
+                    SET nome = ?, descricao = ?, preco_adicional = ?, ativo = ?, oferecer_adicional = ? 
                     WHERE id = ? AND tenant_id = $tenantId AND filial_id = $filialId
-                ", [$nome, $descricao, $precoAdicional, $ativo, $ingredienteId]);
+                ", [$nome, $descricao, $precoAdicional, $ativo, $oferecerAdicional, $ingredienteId]);
                 echo json_encode(['success' => true, 'message' => 'Ingrediente atualizado com sucesso!']);
             }
             break;

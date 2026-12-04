@@ -968,6 +968,10 @@ try {
         ]);
     }
     
+    // Impressão automática nas impressoras cadastradas (nunca impede o pedido)
+    require_once __DIR__ . '/../../system/ImpressaoHelper.php';
+    \System\ImpressaoHelper::enfileirarPedido($db, $tenantId, $filialId, $pedidoId, 'online');
+    
     // Delivery fee is already included in valor_total, no need to add as separate item
     // If you need to track delivery fee separately, add a 'taxa_entrega' column to pedido table
     

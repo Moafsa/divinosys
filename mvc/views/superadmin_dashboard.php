@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard SuperAdmin - Divino Lanches SaaS</title>
+    <title>Dashboard SuperAdmin - Divino Delivery</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
@@ -121,7 +121,7 @@
             <div class="col-md-2 sidebar">
                 <div class="text-center mb-4">
                     <h4 class="text-white"><i class="fas fa-crown text-warning"></i> SuperAdmin</h4>
-                    <small class="text-muted">Divino Lanches SaaS</small>
+                    <small class="text-muted">Divino Delivery</small>
                 </div>
                 <ul class="nav flex-column">
                     <li class="nav-item">

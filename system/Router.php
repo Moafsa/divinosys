@@ -45,28 +45,16 @@ class Router
             'estoque' => 'estoque.php',
             'financeiro' => 'financeiro.php',
             'novo_lancamento' => 'novo_lancamento.php',
-            'gerar_relatorios' => 'gerar_relatorios.php',
+            'gerar_relatorios' => 'relatorios.php', // tela antiga (sem função) substituída por Relatórios; mantém links/favoritos antigos
             'relatorios' => 'relatorios.php',
             'lancamentos' => 'lancamentos.php',
-            'agenda' => 'agenda/index.php',
             'clientes' => 'clientes.php',
-            'entregadores' => 'entregadores.php',
             'ai_chat' => 'AIChat.php',
             'configuracoes' => 'configuracoes.php',
-            'salvar_configuracoes' => 'salvar_configuracoes.php',
-            'dashboard_ajax' => 'dashboard.php',
         'gestao_clientes_fiado' => 'gestao_clientes_fiado.php',
         'vendas_fiadas' => 'gestao_clientes_fiado.php', // Redireciona antiga tela para a nova de gestão
-        'descontos_cortesias' => 'descontos_cortesias.php',
         'automacoes_ia' => 'automacoes_ia.php',
-        'integracao_pagamentos' => 'integracao_pagamentos.php',
-        'caixa_avancado' => 'caixa_avancado.php',
-        'relatorios_financeiros' => 'relatorios_financeiros.php',
         'gestao_mesas_pedidos' => 'gestao_mesas_pedidos.php',
-        'caixa_pedidos_antigos' => 'caixa_pedidos_antigos.php',
-        'fix_mesas_pedidos' => 'fix_mesas_pedidos.php',
-        'fix_mesas_page' => 'fix_mesas_page.php',
-        'test_fechar_pedido' => 'test_fechar_pedido.php',
         // SaaS Routes
         'superadmin_dashboard' => 'superadmin_dashboard.php',
         'tenant_dashboard' => 'tenant_dashboard.php',
@@ -74,8 +62,13 @@ class Router
         'subscription_expired' => 'subscription_expired.php',
         'gerenciar_faturas' => 'gerenciar_faturas.php',
         'asaas_config' => 'asaas_config.php',
+        'notas_fiscais' => 'notas_fiscais.php',
+        'cardapio_impresso' => 'cardapio_impresso.php',
+        'impressoras' => 'impressoras.php',
+        'central_impressao' => 'central_impressao.php',
         // Public routes
         'cardapio_online' => 'cardapio_online.php',
+        'restaurantes' => 'restaurantes.php',
         ];
     }
 
@@ -99,9 +92,11 @@ class Router
             $this->checkAccessControl($view);
         }
 
-        // Check tenant context for multi-tenant routes
+        // Check tenant context for multi-tenant routes (pulado no modo compartilhamento)
         if ($this->config->isMultiTenantEnabled() && $this->isMultiTenantRoute($view)) {
-            $this->checkTenantContext();
+            if (!($view === 'cardapio_impresso' && !empty($_GET['share_token']))) {
+                $this->checkTenantContext();
+            }
         }
 
         $this->loadView($view);
@@ -110,20 +105,27 @@ class Router
     private function isProtectedRoute($view)
     {
         $publicRoutes = [
-            'home', 
-            'login', 
+            'home',
+            'login',
             'login_admin',
             'register',
             'onboarding',
             'subscription_expired',
-            'cardapio_online'
+            'cardapio_online',
+            'restaurantes',
+            'central_impressao'
         ];
-        
+
+        // Cardápio impresso via link compartilhado — autenticação tratada pelo próprio view
+        if ($view === 'cardapio_impresso' && !empty($_GET['share_token'])) {
+            return false;
+        }
+
         // SuperAdmin dashboard é protegido mas acessível para superadmin
         if ($view === 'superadmin_dashboard') {
             return !isset($_SESSION['nivel']) || $_SESSION['nivel'] != 999;
         }
-        
+
         return !in_array($view, $publicRoutes);
     }
 
@@ -133,7 +135,7 @@ class Router
             'dashboard', 'gerar_pedido', 'pedidos', 'delivery',
             'gerenciar_produtos', 'gerenciar_categorias', 'estoque',
             'financeiro', 'relatorios', 'lancamentos', 'agenda', 'clientes', 'entregadores',
-            'ai_chat', 'configuracoes', 'whatsapp_config',
+            'ai_chat', 'configuracoes', 'whatsapp_config', 'cardapio_impresso',
             // Sistema de Filiais
             'dashboard_estabelecimento', 'gerenciar_filiais', 'relatorios_consolidados'
         ];
@@ -181,6 +183,10 @@ class Router
             // Set global variables for views
             $this->setGlobalVariables();
             
+            // Tema visual + SEO aplicados em um só lugar (veja system/Tema.php)
+            require_once __DIR__ . '/Tema.php';
+            \System\Tema::iniciar($view);
+
             // Include the view
             include $viewPath;
         } else {
@@ -286,7 +292,6 @@ class Router
             'relatorios' => 'Relatórios',
             'agenda' => 'Agenda',
             'clientes' => 'Clientes',
-            'entregadores' => 'Entregadores',
             'configuracoes' => 'Configurações',
             // Sistema de Filiais
             'dashboard_estabelecimento' => 'Dashboard Estabelecimento',

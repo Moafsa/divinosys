@@ -22,25 +22,45 @@ try {
             // Handle login request
             $login = $_POST['login'] ?? '';
             $senha = $_POST['senha'] ?? '';
-            
+
             if (empty($login) || empty($senha)) {
                 throw new \Exception('Usuário e senha são obrigatórios');
             }
-            
-            // Find user in usuarios table
+
             $db = \System\Database::getInstance();
-            $user = $db->fetch(
-                "SELECT * FROM usuarios WHERE login = ?",
-                [$login]
+            $config = \System\Config::getInstance();
+
+            // Identificar tenant pelo domínio para filtrar usuários corretamente
+            $host = $_SERVER['HTTP_HOST'] ?? '';
+            $tenant = $db->fetch(
+                "SELECT * FROM tenants WHERE (domain = ? OR subdomain = ?) AND status = 'ativo' LIMIT 1",
+                [$host, explode('.', $host)[0]]
             );
-            
-            if (!$user) {
-                throw new \Exception('Usuário não encontrado');
+
+            // Buscar usuário filtrando por tenant quando possível
+            if ($tenant) {
+                $user = $db->fetch(
+                    "SELECT * FROM usuarios WHERE login = ? AND tenant_id = ?",
+                    [$login, $tenant['id']]
+                );
+            } else {
+                $user = $db->fetch(
+                    "SELECT * FROM usuarios WHERE login = ? ORDER BY id LIMIT 1",
+                    [$login]
+                );
             }
-            
-            // Verify password
-            if (!password_verify($senha, $user['senha'])) {
-                throw new \Exception('Senha incorreta');
+
+            if (!$user) {
+                throw new \Exception('Usuário ou senha incorretos');
+            }
+
+            // Verificar senha: bcrypt, MD5 legacy ou plain (dev)
+            $senhaOk = password_verify($senha, $user['senha'])
+                    || (strlen($user['senha']) === 32 && md5($senha) === $user['senha'])
+                    || $senha === $user['senha'];
+
+            if (!$senhaOk) {
+                throw new \Exception('Usuário ou senha incorretos');
             }
             
             // Start session and set user data

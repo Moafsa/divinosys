@@ -74,10 +74,12 @@ try {
                 throw new \Exception('ID da mesa é obrigatório');
             }
             
-            // Buscar pedidos ativos da mesa (excluindo entregues e quitados)
+            // Buscar pedidos ativos da mesa (excluindo finalizados, cancelados e quitados)
             $pedidos = $db->fetchAll(
                 "SELECT * FROM pedido 
-                 WHERE idmesa = ? AND status NOT IN ('Finalizado', 'Cancelado')
+                 WHERE idmesa = ? 
+                 AND COALESCE(NULLIF(TRIM(status), ''), 'Pendente') NOT IN ('Finalizado', 'Cancelado')
+                 AND COALESCE(status_pagamento, '') != 'quitado'
                  AND tenant_id = ? AND filial_id = ?
                  AND NOT (status = 'Entregue' AND status_pagamento = 'quitado')
                  ORDER BY created_at ASC",
@@ -104,6 +106,40 @@ try {
             );
             
             echo json_encode(['success' => true, 'message' => 'Comanda desvinculada com sucesso!']);
+            break;
+
+        case 'excluir_comanda':
+            $mesaId = $_POST['mesa_id'] ?? '';
+            if (empty($mesaId)) {
+                throw new \Exception('ID da comanda é obrigatório');
+            }
+
+            $mesaExcluir = $db->fetch(
+                "SELECT * FROM mesas WHERE id_mesa = ? AND tenant_id = ? AND filial_id = ?",
+                [$mesaId, $tenantId, $filialId]
+            );
+            if (!$mesaExcluir) {
+                throw new \Exception('Comanda não encontrada');
+            }
+            if (($mesaExcluir['tipo_atendimento'] ?? '') !== 'comanda') {
+                throw new \Exception('Apenas comandas podem ser excluídas (mesas fixas não podem)');
+            }
+
+            // Não permite excluir se existir qualquer pedido (histórico incluído) vinculado a essa comanda
+            $temPedido = $db->fetch(
+                "SELECT id FROM pedido WHERE idmesa::varchar = ? AND tenant_id = ? AND filial_id = ? LIMIT 1",
+                [$mesaId, $tenantId, $filialId]
+            );
+            if ($temPedido) {
+                throw new \Exception('Esta comanda tem pedidos vinculados (mesmo antigos) e não pode ser excluída. Use "Desvincular" para liberá-la.');
+            }
+
+            $db->query(
+                "DELETE FROM mesas WHERE id_mesa = ? AND tenant_id = ? AND filial_id = ? AND tipo_atendimento = 'comanda'",
+                [$mesaId, $tenantId, $filialId]
+            );
+
+            echo json_encode(['success' => true, 'message' => 'Comanda excluída com sucesso!']);
             break;
             
         case 'ver_mesa_multiplos_pedidos':
@@ -139,7 +175,7 @@ try {
                 throw new \Exception('Tabela pedido não existe');
             }
             
-        // Buscar todos os pedidos da mesa com dados do estabelecimento (excluindo quitados e entregues quitados)
+        // Buscar todos os pedidos da mesa com dados do estabelecimento (excluindo quitados e finalizados)
         $pedidos = $db->fetchAll(
             "SELECT p.*, t.nome as tenant_nome, f.nome as filial_nome, u.login as usuario_nome,
              ug.nome as cliente_nome_ug, ug.telefone as cliente_telefone_ug, ug.cpf as cliente_cpf_ug
@@ -149,9 +185,9 @@ try {
              LEFT JOIN usuarios u ON p.usuario_id = u.id AND u.tenant_id = p.tenant_id
              LEFT JOIN usuarios_globais ug ON p.usuario_global_id = ug.id
              WHERE p.idmesa::varchar = ? AND p.tenant_id = ? AND p.filial_id = ? 
-             AND p.status IN ('Pendente', 'Preparando', 'Em Preparo', 'Pronto', 'Entregue', 'Saiu para Entrega') 
-             AND p.status_pagamento != 'quitado' 
-             AND NOT (p.status = 'Entregue' AND p.status_pagamento = 'quitado') 
+             AND COALESCE(NULLIF(TRIM(p.status), ''), 'Pendente') NOT IN ('Finalizado', 'Cancelado')
+             AND COALESCE(p.status_pagamento, '') != 'quitado'
+             AND NOT (p.status = 'Entregue' AND p.status_pagamento = 'quitado')
              ORDER BY p.created_at ASC",
             [$mesa['id_mesa'], $tenantId, $filialId]
         );
@@ -168,6 +204,7 @@ try {
                 $pedido['cliente_cpf'] = $pedido['cliente_cpf_ug'];
             }
         }
+        unset($pedido);
             
             // Calcular saldo devedor total da mesa
             $saldoDevedorTotal = 0;
@@ -177,8 +214,8 @@ try {
                 }
             }
             
-            // Só mostrar pedidos se há saldo devedor
-            if ($saldoDevedorTotal <= 0) {
+            // Mesa livre quando não há pedidos ativos
+            if (empty($pedidos)) {
                 // Mesa livre - sem saldo devedor
                 $html = '
                     <div class="text-center py-5">
@@ -190,10 +227,13 @@ try {
                         </a>
                 ';
                 
-                if (($mesa['tipo_atendimento'] ?? '') === 'comanda' && !empty($mesa['cliente_nome'])) {
+                if (($mesa['tipo_atendimento'] ?? '') === 'comanda') {
                     $html .= '
-                        <button onclick="desvincularComanda(\'' . $mesa['id_mesa'] . '\')" class="btn btn-outline-danger mt-2 ms-2">
+                        <button onclick="desvincularComanda(\'' . $mesa['id_mesa'] . '\')" class="btn btn-outline-warning mt-2 ms-2">
                             <i class="fas fa-unlink"></i> Desvincular Comanda
+                        </button>
+                        <button onclick="excluirComanda(\'' . $mesa['id_mesa'] . '\')" class="btn btn-outline-danger mt-2 ms-2">
+                            <i class="fas fa-trash"></i> Excluir Comanda
                         </button>
                     ';
                 }
@@ -239,7 +279,7 @@ try {
                             <div class="card-header d-flex justify-content-between align-items-center">
                                 <h6 class="mb-0">
                                     <i class="fas fa-receipt"></i> Pedido #' . $pedido['idpedido'] . '
-                                    <span class="badge bg-secondary ms-2">' . $pedido['status'] . '</span>
+                                    <span class="badge bg-secondary ms-2">' . htmlspecialchars(trim((string)($pedido['status'] ?? '')) ?: 'Pendente') . '</span>
                                 </h6>
                                 <div class="text-end">
                                     <strong>R$ ' . number_format($pedido['valor_total'], 2, ',', '.') . '</strong>
@@ -396,8 +436,11 @@ try {
             
             // Get all open pedidos for this mesa (excluindo finalizados, cancelados e quitados)
             $pedidos = $db->fetchAll(
-                'SELECT * FROM pedido WHERE idmesa = ? AND status NOT IN (?, ?) AND status_pagamento != ? AND tenant_id = ? AND filial_id = ?',
-                [$mesaId, 'Finalizado', 'Cancelado', 'quitado', $tenantId, $filialId]
+                "SELECT * FROM pedido WHERE idmesa = ? 
+                 AND COALESCE(NULLIF(TRIM(status), ''), 'Pendente') NOT IN ('Finalizado', 'Cancelado') 
+                 AND COALESCE(status_pagamento, '') != 'quitado' 
+                 AND tenant_id = ? AND filial_id = ?",
+                [$mesaId, $tenantId, $filialId]
             );
             
             if (empty($pedidos)) {
@@ -554,8 +597,11 @@ try {
             
             // Verificar se a mesa pode ser liberada (excluindo entregues e quitados)
             $pedidosAtivosNaMesa = $db->fetch(
-                'SELECT COUNT(*) as total FROM pedido WHERE idmesa = ? AND status NOT IN (?, ?) AND tenant_id = ? AND filial_id = ? AND NOT (status = ? AND status_pagamento = ?)',
-                [$pedido['idmesa'], 'Finalizado', 'Cancelado', $tenantId, $filialId, 'Entregue', 'quitado']
+                "SELECT COUNT(*) as total FROM pedido WHERE idmesa = ? 
+                 AND COALESCE(NULLIF(TRIM(status), ''), 'Pendente') NOT IN ('Finalizado', 'Cancelado') 
+                 AND COALESCE(status_pagamento, '') != 'quitado'
+                 AND tenant_id = ? AND filial_id = ?",
+                [$pedido['idmesa'], $tenantId, $filialId]
             );
             
             if ($pedidosAtivosNaMesa['total'] == 0) {
@@ -584,8 +630,11 @@ try {
             
             // Buscar todos os pedidos ativos da mesa (excluindo finalizados, cancelados e quitados)
             $pedidos = $db->fetchAll(
-                'SELECT * FROM pedido WHERE idmesa = ? AND status NOT IN (?, ?) AND status_pagamento != ? AND tenant_id = ? AND filial_id = ?',
-                [$mesaId, 'Finalizado', 'Cancelado', 'quitado', $tenantId, $filialId]
+                "SELECT * FROM pedido WHERE idmesa = ? 
+                 AND COALESCE(NULLIF(TRIM(status), ''), 'Pendente') NOT IN ('Finalizado', 'Cancelado') 
+                 AND COALESCE(status_pagamento, '') != 'quitado' 
+                 AND tenant_id = ? AND filial_id = ?",
+                [$mesaId, $tenantId, $filialId]
             );
             
             if (empty($pedidos)) {

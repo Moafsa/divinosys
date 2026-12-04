@@ -451,9 +451,14 @@ function carregarPedidosAtivos() {
                         <td>R$ ${pedido.valor_total.toFixed(2).replace('.', ',')}</td>
                         <td>${pedido.cliente_nome || 'N/A'}</td>
                         <td>${formatarData(pedido.created_at)}</td>
-                        <td>
+                        <td class="d-flex gap-1">
                             <button class="btn btn-success btn-sm btn-finalizar-pedido" data-pedido-id="${pedido.idpedido}">
                                 <i class="fas fa-check"></i> Finalizar
+                            </button>
+                            <button class="btn btn-outline-success btn-sm"
+                                    onclick="abrirModalNfce(${pedido.idpedido}, ${pedido.valor_total})"
+                                    title="Emitir NFC-e">
+                                <i class="fas fa-receipt"></i>
                             </button>
                         </td>
                     </tr>
@@ -693,3 +698,5 @@ function formatarData(data) {
     return new Date(data).toLocaleString('pt-BR');
 }
 </script>
+
+<?php include __DIR__ . '/components/modal_nfce.php'; ?>

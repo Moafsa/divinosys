@@ -104,6 +104,25 @@ try {
             
             $usuarioId = $session->getUserId();
             
+            // Pedido criado sem internet: o mesmo client_uuid nunca cria dois pedidos
+            require_once __DIR__ . '/../../system/OfflineHelper.php';
+            $clientUuid = \System\OfflineHelper::uuidValido($_POST['client_uuid'] ?? '');
+            if ($clientUuid !== '') {
+                \System\OfflineHelper::garantirColunaClientUuid($db);
+                $jaExiste = \System\OfflineHelper::pedidoPorUuid($db, $tenantId, $clientUuid);
+                if ($jaExiste) {
+                    echo json_encode([
+                        'success' => true,
+                        'message' => 'Pedido já estava registrado.',
+                        'pedido_id' => $jaExiste['idpedido'],
+                        'pedido' => $jaExiste,
+                        'impressao_automatica' => 0,
+                        'duplicado' => true
+                    ]);
+                    break;
+                }
+            }
+            
             // Process customer data if provided
             $clienteId = null;
             if (!empty($dadosCliente) && !empty($dadosCliente['nome'])) {
@@ -199,7 +218,7 @@ try {
             }
             
             // Criar pedido - usando timezone do estabelecimento
-            $pedidoId = $db->insert('pedido', [
+            $dadosPedido = [
                 'idmesa' => $mesaId,
                 'cliente' => $clienteId ? 'Cliente Cadastrado' : 'Cliente Mesa',
                 'usuario_global_id' => $clienteId,
@@ -216,7 +235,23 @@ try {
                 'filial_id' => $filialId,
                 'delivery' => ($mesaId === '999') ? 1 : 0,
                 'tipo_entrega' => ($mesaId === '999') ? 'delivery' : null
-            ]);
+            ];
+            if ($clientUuid !== '') {
+                $dadosPedido['client_uuid'] = $clientUuid;
+            }
+            try {
+                $pedidoId = $db->insert('pedido', $dadosPedido);
+            } catch (\Exception $e) {
+                // dois envios ao mesmo tempo: o índice único barra o segundo, devolvemos o pedido que já existe
+                if ($clientUuid !== '' && strpos($e->getMessage(), '23505') !== false) {
+                    $jaExiste = \System\OfflineHelper::pedidoPorUuid($db, $tenantId, $clientUuid);
+                    if ($jaExiste) {
+                        echo json_encode(['success' => true, 'message' => 'Pedido já estava registrado.', 'pedido_id' => $jaExiste['idpedido'], 'pedido' => $jaExiste, 'impressao_automatica' => 0, 'duplicado' => true]);
+                        break;
+                    }
+                }
+                throw $e;
+            }
             
             // Register client interaction if client exists
             if ($clienteId) {
@@ -283,6 +318,11 @@ try {
                 $db->update('mesas', ['status' => '2'], 'id_mesa = ? AND tenant_id = ? AND filial_id = ?', [$mesaId, $tenantId, $filialId]);
             }
             
+            // Impressão automática nas impressoras cadastradas (nunca impede a criação do pedido)
+            require_once __DIR__ . '/../../system/ImpressaoHelper.php';
+            // (se o cupom já saiu no computador durante a queda de internet, não imprime de novo)
+            $impressoesAutomaticas = !empty($_POST['impresso_local']) ? 0 : \System\ImpressaoHelper::enfileirarPedido($db, $tenantId, $filialId, $pedidoId, 'garcom');
+            
             // Buscar dados do pedido criado
             $pedido = $db->fetch("SELECT * FROM pedido WHERE idpedido = ? AND tenant_id = ? AND filial_id = ?", [$pedidoId, $tenantId, $filialId]);
             
@@ -290,7 +330,8 @@ try {
                 'success' => true, 
                 'message' => 'Pedido criado com sucesso!',
                 'pedido_id' => $pedidoId,
-                'pedido' => $pedido
+                'pedido' => $pedido,
+                'impressao_automatica' => $impressoesAutomaticas
             ]);
             break;
             
@@ -327,6 +368,7 @@ try {
                             u.login as usuario_nome,
                             ug.nome as cliente_nome_global,
                             ug.telefone as cliente_telefone_global,
+                            ug.email as cliente_email_global,
                             ug.cpf as cliente_cpf_global
                      FROM pedido p 
                      LEFT JOIN mesas m ON p.idmesa::varchar = m.id_mesa AND m.tenant_id = p.tenant_id AND m.filial_id = p.filial_id
@@ -904,6 +946,15 @@ try {
             if (empty($pedidoId) || empty($mesaId) || empty($itens)) {
                 throw new \Exception('Dados obrigatórios não fornecidos');
             }
+            // nenhum item inválido pode chegar ao banco (evita apagar os itens antigos e falhar no meio)
+            foreach ($itens as $i => $itemCheck) {
+                if (!is_array($itemCheck) || !isset($itemCheck['id']) || !ctype_digit((string)$itemCheck['id']) || (int)$itemCheck['id'] <= 0) {
+                    throw new \Exception('O item ' . ($i + 1) . ' do pedido está sem produto. Atualize a tela (F5), confira os produtos e salve de novo. Nada foi alterado.');
+                }
+                if (!isset($itemCheck['quantidade']) || (int)$itemCheck['quantidade'] <= 0 || !isset($itemCheck['preco']) || !is_numeric($itemCheck['preco'])) {
+                    throw new \Exception('O item ' . ($i + 1) . ' do pedido tem quantidade ou preço inválido. Nada foi alterado.');
+                }
+            }
             
             // Para delivery, usar um ID especial
             if ($mesaId === 'delivery') {
@@ -1018,6 +1069,9 @@ try {
                 $updateData['forma_pagamento'] = $pedidoAtual['forma_pagamento'];
             }
             
+            // tudo ou nada: se qualquer item falhar, o pedido volta exatamente como estava
+            $db->beginTransaction();
+            try {
             // Atualizar dados do pedido incluindo saldo_devedor e campos preservados
             $db->update(
                 'pedido',
@@ -1076,6 +1130,12 @@ try {
                 ]);
             }
             
+            $db->commit();
+            } catch (\Throwable $erroSalvar) {
+                $db->rollback();
+                throw $erroSalvar;
+            }
+
             // Buscar pedido atualizado para retornar
             $pedidoAtualizado = $db->fetch(
                 "SELECT p.*, m.nome as mesa_nome

@@ -63,6 +63,7 @@ if ($pedidoId) {
                 $item['ingredientes_com'] = $item['ingredientes_com'] ? explode(', ', $item['ingredientes_com']) : [];
                 $item['ingredientes_sem'] = $item['ingredientes_sem'] ? explode(', ', $item['ingredientes_sem']) : [];
             }
+            unset($item); // solta a referência: sem isso, qualquer outro uso de $item na página altera o último produto
         } catch (Exception $e) {
             error_log("Erro ao buscar itens do pedido $pedidoId: " . $e->getMessage());
             $editarPedido['itens'] = [];
@@ -83,7 +84,11 @@ if ($tenant && $filial) {
 $mesas = [];
 if ($tenant && $filial) {
     $mesas = $db->fetchAll(
-        "SELECT * FROM mesas WHERE tenant_id = ? AND filial_id = ? AND (tipo_atendimento != 'comanda' OR tipo_atendimento IS NULL OR (tipo_atendimento = 'comanda' AND cliente_nome IS NOT NULL)) ORDER BY NULLIF(regexp_replace(id_mesa, '\D', '', 'g'), '')::integer, id_mesa",
+        "SELECT * FROM mesas WHERE tenant_id = ? AND filial_id = ? AND (tipo_atendimento != 'comanda' OR tipo_atendimento IS NULL OR (tipo_atendimento = 'comanda' AND (NULLIF(TRIM(cliente_nome), '') IS NOT NULL OR EXISTS (
+            SELECT 1 FROM pedido p WHERE p.idmesa::varchar = mesas.id_mesa AND p.tenant_id = mesas.tenant_id
+            AND (p.status IN ('Pendente','Em Preparo','Pronto','Entregue','Saiu para Entrega') OR COALESCE(TRIM(p.status), '') = '')
+            AND COALESCE(p.status_pagamento, '') != 'quitado'
+        )))) ORDER BY NULLIF(regexp_replace(id_mesa, '\D', '', 'g'), '')::integer, id_mesa",
         [$tenant['id'], $filial['id']]
     );
 }
@@ -261,12 +266,12 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Novo Pedido - <?php echo $config->get('app.name'); ?></title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="assets/css/sidebar.css" rel="stylesheet">
-    <link href="assets/css/mobile-pedido.css" rel="stylesheet">
+    <link href="assets/css/mobile-pedido.css?v=<?php echo @filemtime(__DIR__ . '/../../assets/css/mobile-pedido.css') ?: time(); ?>" rel="stylesheet">
     <style>
         :root {
             --primary-color: <?php echo $tenant['cor_primaria'] ?? '#007bff'; ?>;
@@ -402,10 +407,55 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
         .carrinho {
             background: white;
             border-radius: 15px;
-            padding: 1.5rem;
+            padding: 1.25rem;
             box-shadow: 0 5px 15px rgba(0,0,0,0.08);
             position: sticky;
-            top: 2rem;
+            top: 1rem;
+            display: flex;
+            flex-direction: column;
+            max-height: calc(100vh - 2rem);
+        }
+        
+        /* lista rolável: o total e o botão Finalizar ficam sempre visíveis no rodapé */
+        #carrinhoItens {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
+            margin: 0 -0.25rem;
+            padding: 0 0.25rem;
+        }
+        
+        .carrinho-detalhes > summary {
+            cursor: pointer;
+            font-weight: 600;
+            list-style: none;
+            padding: 0.6rem 0.75rem;
+            background: #f4f5f8;
+            border-radius: 10px;
+        }
+        .carrinho-detalhes > summary::-webkit-details-marker { display: none; }
+        .carrinho-detalhes > summary::after { content: '\f078'; font-family: 'Font Awesome 5 Free', 'Font Awesome 6 Free'; font-weight: 900; float: right; font-size: .75rem; color: #6c757d; transition: transform .2s; }
+        .carrinho-detalhes[open] > summary::after { transform: rotate(180deg); }
+        
+        .carrinho-rodape {
+            flex: none;
+            margin-top: 0.75rem;
+            padding-top: 0.75rem;
+            border-top: 1px solid #e9ecef;
+        }
+        .carrinho-rodape-total {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            font-size: 1.35rem;
+            margin-bottom: 0.5rem;
+        }
+        #carrinhoTotal[style*="none"] ~ .carrinho-rodape { display: none; }
+        
+        @media (max-width: 991.98px) {
+            .carrinho { position: static; max-height: none; }
+            #carrinhoItens { overflow: visible; }
+            .carrinho-rodape { position: sticky; bottom: 0; background: #fff; z-index: 5; }
         }
         
         .carrinho-item {
@@ -417,11 +467,12 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
         }
         
         .carrinho-total {
-            background: var(--primary-light);
-            border-radius: 10px;
-            padding: 1rem;
-            text-align: center;
-            margin-top: 1rem;
+            flex: 0 1 auto;
+            min-height: 0;
+            max-height: 42vh;
+            overflow-y: auto;
+            margin-top: 0.75rem;
+            text-align: left;
         }
         
         .btn-primary {
@@ -588,6 +639,34 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                                 </select>
                             </div>
                             
+                            <script>
+                            // Categorias como "pílulas" (o <select> continua existindo, escondido, e é quem filtra)
+                            (function () {
+                                var sel = document.getElementById('categoriaFilter');
+                                if (!sel || sel.options.length < 2) return;
+                                var caixa = document.createElement('div');
+                                caixa.className = 'ds-cats';
+                                caixa.setAttribute('role', 'tablist');
+                                caixa.setAttribute('aria-label', 'Categorias');
+                                Array.prototype.forEach.call(sel.options, function (op, i) {
+                                    var b = document.createElement('button');
+                                    b.type = 'button';
+                                    b.className = 'ds-cat' + (i === 0 ? ' ativa' : '');
+                                    b.setAttribute('role', 'tab');
+                                    b.dataset.valor = op.value;
+                                    b.textContent = i === 0 ? 'Todos' : op.text;
+                                    b.addEventListener('click', function () {
+                                        sel.value = op.value;
+                                        sel.dispatchEvent(new Event('change', { bubbles: true }));
+                                        caixa.querySelectorAll('.ds-cat').forEach(function (x) { x.classList.toggle('ativa', x === b); });
+                                    });
+                                    caixa.appendChild(b);
+                                });
+                                sel.closest('.categoria-filter').classList.add('ds-oculto');
+                                sel.closest('.categoria-filter').before(caixa);
+                            })();
+                            </script>
+
                             <div class="row" id="produtosGrid">
                                 <?php 
                                 // Proteção extra: garantir que não renderize produtos duplicados
@@ -609,8 +688,8 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                                             <?php if ($produto['imagem']): ?>
                                                 <img src="<?php echo htmlspecialchars($produto['imagem']); ?>" class="produto-imagem" alt="<?php echo htmlspecialchars($produto['nome']); ?>">
                                             <?php else: ?>
-                                                <div class="produto-imagem d-flex align-items-center justify-content-center bg-light">
-                                                    <i class="fas fa-image text-muted"></i>
+                                                <div class="produto-imagem produto-arte">
+                                                    <img src="<?php echo \System\ArteHelper::paraProduto($produto['nome'], $produto['categoria_nome'] ?? ''); ?>" alt="" loading="lazy">
                                                 </div>
                                             <?php endif; ?>
                                             
@@ -665,12 +744,10 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                             </div>
                             
                             <div class="carrinho-total" id="carrinhoTotal" style="display: none;">
+                              <details class="carrinho-detalhes" id="carrinhoDetalhes">
+                                <summary><i class="fas fa-user me-2"></i>Cliente e observações <span class="text-muted small">(opcional)</span></summary>
                                 <!-- Customer Information Section -->
-                                <div class="mb-3">
-                                    <h6 class="mb-3">
-                                        <i class="fas fa-user me-2"></i>
-                                        Informações do Cliente (Opcional)
-                                    </h6>
+                                <div class="mb-3 mt-3">
                                     <div class="row">
                                         <div class="col-md-6">
                                             <div class="mb-3">
@@ -715,15 +792,21 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                                     <label for="observacaoPedido" class="form-label">Observação do Pedido</label>
                                     <textarea class="form-control" id="observacaoPedido" rows="2" placeholder="Observações especiais para o pedido..."></textarea>
                                 </div>
-                                <div class="h4 mb-0">Total: R$ <span id="totalValor">0,00</span></div>
-                                <div class="form-check mt-3">
-                                    <input class="form-check-input" type="checkbox" id="imprimirPedido" checked>
+                              </details>
+                            </div>
+                            <div class="carrinho-rodape">
+                                <div class="carrinho-rodape-total">
+                                    <span>Total</span>
+                                    <strong>R$ <span id="totalValor">0,00</span></strong>
+                                </div>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" id="imprimirPedido" <?php echo $editarPedido ? '' : 'checked'; ?>>
                                     <label class="form-check-label" for="imprimirPedido">
                                         <i class="fas fa-print me-1"></i>
                                         Imprimir cupom fiscal
                                     </label>
                                 </div>
-                                <button class="btn btn-primary btn-lg w-100 mt-2" onclick="finalizarPedido()">
+                                <button class="btn btn-primary btn-lg w-100" onclick="finalizarPedido()">
                                     <i class="fas fa-<?php echo $editarPedido ? 'save' : 'check'; ?> me-2"></i>
                                     <?php echo $editarPedido ? 'Salvar Pedido' : 'Finalizar Pedido'; ?>
                                 </button>
@@ -849,10 +932,11 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="assets/js/cupom-pedido.js"></script>
     <script>
         // Dados do estabelecimento
         const estabelecimento = {
-            nome: <?php echo json_encode($filial['nome'] ?? 'Divino Lanches'); ?>,
+            nome: <?php echo json_encode($filial['nome'] ?? 'Meu estabelecimento'); ?>,
             endereco: <?php echo json_encode($filial['endereco'] ?? ''); ?>,
             telefone: <?php echo json_encode($filial['telefone'] ?? ''); ?>,
             email: <?php echo json_encode($filial['email'] ?? ''); ?>,
@@ -930,6 +1014,48 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
         }
 
 
+        // Busca JSON com 1 nova tentativa (rede/servidor reiniciando) e erros que explicam o motivo
+        async function buscarJson(url, opcoes, planoB) {
+            let ultimo;
+            for (let tentativa = 0; tentativa < 2; tentativa++) {
+                try {
+                    const resp = await fetch(url, opcoes);
+                    const texto = await resp.text();
+                    try {
+                        return JSON.parse(texto);
+                    } catch (e) {
+                        const erro = new Error('resposta-invalida');
+                        erro.tipo = resp.ok ? 'invalida' : 'servidor';
+                        erro.status = resp.status;
+                        throw erro;
+                    }
+                } catch (e) {
+                    ultimo = e;
+                    if (tentativa === 0) await new Promise(r => setTimeout(r, 800));
+                }
+            }
+            // sem internet / servidor fora: usa os dados do produto que já estão nesta tela
+            if (typeof planoB === 'function') {
+                try {
+                    const local = planoB();
+                    if (local) { console.warn('Usando dados do produto guardados na tela (sem conexão com o servidor)'); return local; }
+                } catch (e) {}
+            }
+            throw ultimo;
+        }
+
+        function dadosProdutoLocal(id) {
+            const p = (window.produtosData || []).find(x => String(x.id) === String(id));
+            if (!p) return null;
+            return { success: true, produto: p, ingredientes: p.ingredientes || [], todos_ingredientes: window.todosIngredientes || [], offline: true };
+        }
+
+        function mensagemErroCarregar(e) {
+            if (e && e.tipo === 'servidor') return 'Servidor indisponível no momento (código ' + e.status + '). Tente novamente em instantes.';
+            if (e && e.tipo === 'invalida') return 'Resposta inesperada do servidor. Sua sessão pode ter expirado: recarregue a página.';
+            return 'Sem conexão com o servidor. Verifique a internet e tente novamente.';
+        }
+
         function adicionarProduto(produtoId) {
             if (!mesaSelecionada) {
                 Swal.fire('Atenção', 'Selecione uma mesa primeiro!', 'warning');
@@ -937,12 +1063,11 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
             }
             
             // Buscar dados do produto via AJAX
-            fetch('index.php?action=produtos&buscar_produto=1&produto_id=' + produtoId, {
+            buscarJson('index.php?action=produtos&buscar_produto=1&produto_id=' + produtoId, {
                 headers: {
                     'X-Requested-With': 'XMLHttpRequest'
                 }
-            })
-            .then(response => response.json())
+            }, () => dadosProdutoLocal(produtoId))
             .then(data => {
                 if (data.success) {
                     // Verificar se está em promoção
@@ -970,7 +1095,7 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
             })
             .catch(error => {
                 console.error('Error:', error);
-                Swal.fire('Erro', 'Erro ao carregar produto', 'error');
+                Swal.fire('Erro', mensagemErroCarregar(error), 'error');
             });
         }
 
@@ -981,14 +1106,13 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
             }
             
             // Buscar dados do produto via AJAX
-            fetch('mvc/ajax/produtos_fix.php', {
+            buscarJson('mvc/ajax/produtos_fix.php', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',
                 },
-                body: 'action=buscar_produto&produto_id=' + produtoId
-            })
-            .then(response => response.json())
+                body: 'action=buscar_produto&contexto=pedido&produto_id=' + produtoId
+            }, () => dadosProdutoLocal(produtoId))
             .then(data => {
                 console.log('Dados do produto:', data);
                 if (data.success) {
@@ -1018,7 +1142,7 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
             })
             .catch(error => {
                 console.error('Error:', error);
-                Swal.fire('Erro', 'Erro ao carregar produto', 'error');
+                Swal.fire('Erro', mensagemErroCarregar(error), 'error');
             });
         }
 
@@ -1456,10 +1580,17 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                         <div class="item-detalhes">${item.tamanho} - R$ ${item.preco.toFixed(2).replace('.', ',')}</div>
                 `;
                 
+                // Ingredientes podem vir como objeto {nome, preco_adicional} (pedido novo) ou só o nome (pedido reaberto para edição)
+                const nomeIng = (ing) => (typeof ing === 'string' ? ing : (ing && ing.nome)) || 'Ingrediente';
+                const valorIng = (ing, sinal) => {
+                    const v = (ing && typeof ing === 'object') ? parseFloat(ing.preco_adicional) : NaN;
+                    return v > 0 ? ` (${sinal}R$ ${v.toFixed(2).replace('.', ',')})` : '';
+                };
+
                 if (item.ingredientes_adicionados && item.ingredientes_adicionados.length > 0) {
                     html += `<div class="modificacoes">`;
                     item.ingredientes_adicionados.forEach(ing => {
-                        html += `<div class="adicionado">+ ${ing.nome} (+R$ ${parseFloat(ing.preco_adicional).toFixed(2).replace('.', ',')})</div>`;
+                        html += `<div class="adicionado">+ ${nomeIng(ing)}${valorIng(ing, '+')}</div>`;
                     });
                     html += `</div>`;
                 }
@@ -1467,7 +1598,7 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                 if (item.ingredientes_removidos && item.ingredientes_removidos.length > 0) {
                     html += `<div class="modificacoes">`;
                     item.ingredientes_removidos.forEach(ing => {
-                        html += `<div class="removido">- ${ing.nome} (-R$ ${parseFloat(ing.preco_adicional).toFixed(2).replace('.', ',')})</div>`;
+                        html += `<div class="removido">- ${nomeIng(ing)}${valorIng(ing, '-')}</div>`;
                     });
                     html += `</div>`;
                 }
@@ -1664,6 +1795,49 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                 formData.append('pedido_id', pedidoId);
             }
             
+            // Cada pedido novo leva um identificador único: se o envio for repetido (queda de internet), o servidor não duplica
+            const clientUuid = window.PedidoOffline ? PedidoOffline.novoUuid() : '';
+            if (!isEditing && clientUuid) {
+                formData.append('client_uuid', clientUuid);
+            }
+
+            // Sem internet: guarda o pedido neste computador e envia sozinho quando a conexão voltar
+            const salvarSemInternet = async () => {
+                const imprimirLocal = document.getElementById('imprimirPedido').checked;
+                const total = carrinho.reduce((t, i) => t + (i.preco * i.quantidade), 0);
+                const idMesa = String(mesaSelecionada.numero || mesaSelecionada.nome || 'Pedido');
+                const rotulo = (/^\d+$/.test(idMesa) ? 'Mesa ' + idMesa : idMesa) + ' · ' + carrinho.length + (carrinho.length === 1 ? ' item' : ' itens') + ' · R$ ' + total.toFixed(2).replace('.', ',');
+                if (imprimirLocal) {
+                    const cli = obterDadosCliente();
+                    imprimirCupom({
+                        id: 'SEM INTERNET',
+                        tipo: mesaSelecionada.tipo || 'mesa',
+                        mesa: mesaSelecionada.numero || mesaSelecionada.nome,
+                        cliente: cli ? cli.nome : (mesaSelecionada.cliente || 'Cliente Mesa'),
+                        telefone: cli ? cli.telefone : (mesaSelecionada.telefone || ''),
+                        endereco: mesaSelecionada.endereco || '',
+                        itens: carrinho,
+                        valor_total: total,
+                        observacao: document.getElementById('observacaoPedido').value || '',
+                        atendente: 'Usuário',
+                        telefone_atendente: '',
+                        estabelecimento: estabelecimento.nome
+                    });
+                }
+                await PedidoOffline.enfileirar({ uuid: clientUuid, campos: Object.fromEntries(formData.entries()), rotulo: rotulo, impressoLocal: imprimirLocal });
+                carrinho = [];
+                mesaSelecionada = null;
+                document.querySelectorAll('.mesa-card').forEach(card => card.classList.remove('selected'));
+                atualizarCarrinho();
+                Swal.fire('Sem conexão', 'O pedido foi salvo neste computador e será enviado sozinho quando a internet voltar.', 'info');
+            };
+            const podeGuardar = !isEditing && !!clientUuid;
+            if (podeGuardar && !navigator.onLine) {
+                salvarSemInternet();
+                return;
+            }
+            let servidorRespondeu = false;
+            
             fetch('index.php?action=pedidos', {
                 method: 'POST',
                 headers: {
@@ -1674,11 +1848,18 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
             })
             .then(response => response.json())
             .then(data => {
+                servidorRespondeu = true;
                 if (data.success) {
                     Swal.fire('Sucesso', data.message, 'success');
                     
+                    // Pedido novo que já foi para as impressoras cadastradas (Central de Impressão): não imprime de novo aqui
+                    const impressoAutomatico = !isEditing && data.impressao_automatica > 0;
+                    if (impressoAutomatico) {
+                        Swal.fire('Sucesso', 'Pedido criado e enviado para a impressora.', 'success');
+                    }
+
                     // Verificar se deve imprimir
-                    const deveImprimir = document.getElementById('imprimirPedido').checked;
+                    const deveImprimir = document.getElementById('imprimirPedido').checked && !impressoAutomatico;
                     console.log('=== DEBUG IMPRESSÃO ===');
                     console.log('Deve imprimir:', deveImprimir);
                     console.log('Checkbox elemento:', document.getElementById('imprimirPedido'));
@@ -1711,11 +1892,9 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                             
                             console.log('Dados preparados para impressão:', pedidoData);
                             
-                            // Imprimir imediatamente
-                            console.log('=== CHAMANDO IMPRIMIRCUPOM ===');
+                            // Imprime o pedido já salvo, no mesmo layout do cupom da pipeline de pedidos
                             setTimeout(() => {
-                                console.log('Executando imprimirCupom após timeout');
-                                imprimirCupom(pedidoData);
+                                CupomPedido.imprimirPorId(pedidoIdParaImpressao, estabelecimento);
                             }, 1000);
                         } else {
                             console.log('Não foi possível obter ID do pedido para impressão');
@@ -1744,7 +1923,11 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
             })
             .catch(error => {
                 console.error('Error:', error);
-                Swal.fire('Erro', 'Erro ao criar pedido', 'error');
+                if (podeGuardar && !servidorRespondeu) {
+                    salvarSemInternet();
+                } else {
+                    Swal.fire('Erro', 'Erro ao criar pedido', 'error');
+                }
             });
         }
 
@@ -1905,8 +2088,10 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
         window.categoriasData = <?php echo json_encode($categorias); ?>;
         window.usuarioNome = '<?php echo addslashes($user['login'] ?? 'Garçom'); ?>';
         window.dashboardUrl = '<?php echo $router->url('dashboard'); ?>';
+        window.modoOperacao = <?php echo json_encode($modoOperacao); ?>;
+        window.mesaPreSelecionada = <?php echo json_encode($_GET['mesa'] ?? null); ?>;
     </script>
-    <script src="assets/js/mobile-pedido.js"></script>
+    <script src="assets/js/mobile-pedido.js?v=<?php echo @filemtime(__DIR__ . '/../../assets/js/mobile-pedido.js') ?: time(); ?>"></script>
     
     <!-- Mobile Menu -->
     <?php include __DIR__ . '/components/mobile_menu.php'; ?>

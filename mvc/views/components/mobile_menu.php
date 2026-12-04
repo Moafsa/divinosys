@@ -1,7 +1,7 @@
 <?php
 // Componente Mobile Menu - Reutilizável para todas as páginas
 $currentRoute = $_GET['view'] ?? 'dashboard';
-$tenantName = $tenant['nome'] ?? 'Divino Lanches';
+$tenantName = $tenant['nome'] ?? 'Meu estabelecimento';
 ?>
 
 <!-- Mobile Menu Button -->

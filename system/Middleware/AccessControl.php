@@ -245,6 +245,16 @@ class AccessControl
                 'icon' => 'fas fa-robot',
                 'url' => 'index.php?view=automacoes_ia'
             ],
+            'cardapio_impresso' => [
+                'label' => 'Cardápio',
+                'icon' => 'fas fa-book-open',
+                'url' => 'index.php?view=cardapio_impresso'
+            ],
+            'impressoras' => [
+                'label' => 'Impressoras',
+                'icon' => 'fas fa-print',
+                'url' => 'index.php?view=impressoras'
+            ],
             'configuracoes' => [
                 'label' => 'Configurações',
                 'icon' => 'fas fa-cog',

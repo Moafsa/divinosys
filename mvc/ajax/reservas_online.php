@@ -239,9 +239,16 @@ try {
             exit;
         }
         
-        // Handle listing reservations
-        $tenantId = $_GET['tenant_id'] ?? null;
-        $filialId = $_GET['filial_id'] ?? null;
+        // Listagem de reservas: só para quem está logado, sempre do estabelecimento da sessão
+        // (antes bastava passar ?tenant_id=N para ler nome e telefone dos clientes de qualquer estabelecimento)
+        require_once __DIR__ . '/../../system/Session.php';
+        $sessaoLista = \System\Session::getInstance();
+        if (!$sessaoLista->isLoggedIn()) {
+            http_response_code(401);
+            throw new \Exception('Faça login para continuar.');
+        }
+        $tenantId = $sessaoLista->getTenantId();
+        $filialId = $sessaoLista->getFilialId();
         $status = $_GET['status'] ?? null;
         
         if (!$tenantId) {
@@ -495,6 +502,113 @@ try {
         exit;
     }
     
+    // Reserva criada pela equipe, direto no painel (telefone/balcão): exige login e usa o estabelecimento da sessão
+    if ($action === 'criar_manual') {
+        require_once __DIR__ . '/../../system/Session.php';
+        $session = \System\Session::getInstance();
+        if (!$session->isLoggedIn()) {
+            http_response_code(401);
+            throw new \Exception('Faça login para criar reservas.');
+        }
+        $tenantId = (int)$session->getTenantId();
+        $filialId = $session->getFilialId() ? (int)$session->getFilialId() : null;
+        if ($tenantId <= 0 || !$filialId) {
+            throw new \Exception('Estabelecimento não definido na sessão.');
+        }
+
+        $nome = trim((string)($data['nome'] ?? ''));
+        $celularLimpo = preg_replace('/\D/', '', (string)($data['celular'] ?? ''));
+        $dataReserva = (string)($data['data_reserva'] ?? '');
+        $horaReserva = (string)($data['hora_reserva'] ?? '');
+        $numConvidados = (int)($data['num_convidados'] ?? 0);
+        $mesaDbId = (int)($data['mesa_id'] ?? 0);
+        $instrucoes = trim((string)($data['instrucoes'] ?? ''));
+        $confirmada = !isset($data['confirmada']) || filter_var($data['confirmada'], FILTER_VALIDATE_BOOLEAN);
+        $avisar = !empty($data['avisar_whatsapp']) && filter_var($data['avisar_whatsapp'], FILTER_VALIDATE_BOOLEAN);
+
+        if ($nome === '' || mb_strlen($nome) > 120) {
+            throw new \Exception('Informe o nome do cliente (até 120 letras).');
+        }
+        if (strlen($celularLimpo) > 11 && strpos($celularLimpo, '55') === 0) {
+            $celularLimpo = substr($celularLimpo, 2); // mesmo padrão do cadastro: sem o código do país
+        }
+        if (strlen($celularLimpo) < 10 || strlen($celularLimpo) > 11) {
+            throw new \Exception('Celular inválido. Use DDD + número, por exemplo (54) 99999-9999.');
+        }
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataReserva) || !preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $horaReserva)) {
+            throw new \Exception('Data ou hora inválida.');
+        }
+        if ($numConvidados < 1 || $numConvidados > 100) {
+            throw new \Exception('O número de pessoas deve ficar entre 1 e 100.');
+        }
+        if (mb_strlen($instrucoes) > 500) {
+            throw new \Exception('A observação pode ter até 500 letras.');
+        }
+        $quando = \DateTime::createFromFormat('Y-m-d H:i', $dataReserva . ' ' . substr($horaReserva, 0, 5));
+        if (!$quando || $quando->format('Y-m-d') !== $dataReserva) {
+            throw new \Exception('Data ou hora inválida.');
+        }
+        if ($quando->getTimestamp() < time() - 5 * 60) {
+            throw new \Exception('Não dá para reservar para um horário que já passou (' . $quando->format('d/m/Y H:i') . ').');
+        }
+        if ($quando->getTimestamp() > time() + 400 * 86400) {
+            throw new \Exception('A data está muito distante. Confira o ano.');
+        }
+
+        // mesa (opcional): precisa ser do estabelecimento e estar livre nesse horário (janela de 2h)
+        $mesa = null;
+        if ($mesaDbId > 0) {
+            $mesa = $db->fetch("SELECT id, id_mesa, numero, capacidade FROM mesas WHERE id = ? AND tenant_id = ? AND filial_id = ?", [$mesaDbId, $tenantId, $filialId]);
+            if (!$mesa) {
+                throw new \Exception('Mesa não encontrada.');
+            }
+            $conflito = $db->fetch(
+                "SELECT nome, hora_reserva FROM reservas
+                  WHERE tenant_id = ? AND filial_id = ? AND mesa_id = ? AND data_reserva = ? AND status IN ('pendente', 'confirmada')
+                    AND ABS(EXTRACT(EPOCH FROM (hora_reserva - ?::time))) < 7200
+                  ORDER BY hora_reserva LIMIT 1",
+                [$tenantId, $filialId, $mesaDbId, $dataReserva, substr($horaReserva, 0, 5)]
+            );
+            if ($conflito) {
+                throw new \Exception('A mesa ' . ($mesa['numero'] ?: $mesa['id_mesa']) . ' já está reservada às ' . substr($conflito['hora_reserva'], 0, 5) . ' (' . $conflito['nome'] . '). Escolha outra mesa ou outro horário.');
+            }
+        }
+
+        $reservaId = $db->insert('reservas', [
+            'tenant_id' => $tenantId,
+            'filial_id' => $filialId,
+            'num_convidados' => $numConvidados,
+            'data_reserva' => $dataReserva,
+            'hora_reserva' => substr($horaReserva, 0, 5),
+            'nome' => $nome,
+            'celular' => $celularLimpo,
+            'instrucoes' => $instrucoes !== '' ? $instrucoes : null,
+            'status' => $confirmada ? 'confirmada' : 'pendente',
+            'mesa_id' => $mesa ? (int)$mesa['id'] : null,
+            'observacoes_internas' => 'Reserva criada manualmente no painel',
+            'created_at' => date('Y-m-d H:i:s'),
+            'updated_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        // aviso por WhatsApp (opcional); a reserva já está salva, então uma falha aqui não desfaz nada
+        $whatsapp = 'nao_solicitado';
+        if ($avisar) {
+            $nova = ['nome' => $nome, 'celular' => $celularLimpo, 'data_reserva' => $dataReserva, 'hora_reserva' => substr($horaReserva, 0, 5), 'num_convidados' => $numConvidados];
+            try {
+                $ok = $confirmada ? enviarMensagemConfirmacaoReserva($nova, $tenantId, $filialId) : enviarMensagemCriacaoReserva($nova, $tenantId, $filialId);
+                $whatsapp = $ok ? 'enviado' : 'falhou';
+            } catch (\Throwable $e) {
+                error_log('RESERVAS_ONLINE - aviso da reserva manual: ' . $e->getMessage());
+                $whatsapp = 'falhou';
+            }
+        }
+
+        ob_clean();
+        echo json_encode(['success' => true, 'message' => 'Reserva criada!', 'reserva_id' => $reservaId, 'whatsapp' => $whatsapp], JSON_UNESCAPED_UNICODE);
+        ob_end_flush();
+        exit;
+    }
+
     // Handle create reservation (default action)
     // Validate required fields
     $filialId = $data['filial_id'] ?? null;

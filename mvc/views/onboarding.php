@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Cadastro - Divino Lanches SaaS</title>
+    <title>Cadastro - Divino Delivery</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.min.css">
@@ -156,7 +156,7 @@
     <div class="onboarding-container">
         <div class="onboarding-card">
             <div class="onboarding-header">
-                <h2><i class="fas fa-rocket"></i> Bem-vindo ao Divino Lanches</h2>
+                <h2><i class="fas fa-rocket"></i> Bem-vindo ao Divino Delivery</h2>
                 <p class="mb-0">Vamos configurar seu estabelecimento em poucos passos</p>
             </div>
             
@@ -248,7 +248,7 @@
                     <form id="form-step3">
                         <div class="mb-4">
                             <label class="form-label">Quantas mesas você tem?</label>
-                            <input type="number" class="form-control" name="num_mesas" value="10" min="1" max="100">
+                            <input type="number" class="form-control" name="num_mesas" value="10" min="1" max="500">
                             <small class="text-muted">Você pode adicionar ou remover mesas depois</small>
                         </div>
                         <div class="mb-4">

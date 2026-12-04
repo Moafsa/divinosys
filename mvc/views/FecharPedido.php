@@ -24,6 +24,19 @@ if (!$filial) {
     }
 }
 
+// Verifica se emissão automática de NFC-e está ativada nas configurações
+$autoEmitirNfceConfig = true;
+$_nfceFiscalRow = $filial ? $db->fetch("SELECT asaas_fiscal_info FROM filiais WHERE id = ?", [$filial['id']]) : null;
+if (!$_nfceFiscalRow && $tenant) {
+    $_nfceFiscalRow = $db->fetch("SELECT asaas_fiscal_info FROM tenants WHERE id = ?", [$tenant['id']]);
+}
+if ($_nfceFiscalRow) {
+    $_fi = json_decode($_nfceFiscalRow['asaas_fiscal_info'], true);
+    if (isset($_fi['sefaz']['auto_emitir_nfce'])) {
+        $autoEmitirNfceConfig = (bool)$_fi['sefaz']['auto_emitir_nfce'];
+    }
+}
+
 // Get pedido ID from URL
 $pedidoId = $_GET['pedido_id'] ?? null;
 
@@ -228,9 +241,10 @@ if ($tenant && $filial && $pedido['idmesa']) {
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <title>Fechar Pedido #<?= $pedido['idpedido'] ?> - Divino Lanches</title>
+    <title>Fechar Pedido #<?= $pedido['idpedido'] ?> - Divino Delivery</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <style>
         .pedido-header {
@@ -314,21 +328,31 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         
                         <?php if ($pedido['status_pagamento'] !== 'quitado'): ?>
                         <hr>
-                        <div class="row">
-                            <div class="col-md-6">
+                        <div class="row g-2">
+                            <div class="col-md-4">
                                 <button class="btn btn-primary btn-lg w-100" onclick="abrirModalPagamento()">
                                     <i class="fas fa-credit-card"></i> Registrar Pagamento
                                 </button>
                             </div>
-                            <div class="col-md-6">
+                            <div class="col-md-4">
                                 <button class="btn btn-success btn-lg w-100" onclick="fecharMesaCompleta()">
                                     <i class="fas fa-table"></i> Fechar Mesa Completa
                                 </button>
                             </div>
+                            <div class="col-md-4">
+                                <button class="btn btn-outline-success btn-lg w-100"
+                                        onclick="abrirModalNfce(<?= $pedido['idpedido'] ?>, <?= (float)$pedido['valor_total'] ?>)">
+                                    <i class="fas fa-receipt"></i> Emitir NFC-e
+                                </button>
+                            </div>
                         </div>
                         <?php else: ?>
-                        <div class="alert alert-success">
-                            <i class="fas fa-check-circle"></i> Pedido quitado com sucesso!
+                        <div class="alert alert-success d-flex align-items-center justify-content-between">
+                            <span><i class="fas fa-check-circle"></i> Pedido quitado com sucesso!</span>
+                            <button class="btn btn-sm btn-success ms-3"
+                                    onclick="abrirModalNfce(<?= $pedido['idpedido'] ?>, <?= (float)$pedido['valor_total'] ?>)">
+                                <i class="fas fa-receipt me-1"></i> Emitir NFC-e
+                            </button>
                         </div>
                         <?php endif; ?>
                     </div>
@@ -417,6 +441,23 @@ if ($tenant && $filial && $pedido['idmesa']) {
                                 </table>
                             </div>
                         <?php endif; ?>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Notas Fiscais deste Pedido -->
+        <div class="row mt-3">
+            <div class="col-12">
+                <div class="card border-success border-opacity-25">
+                    <div class="card-header bg-success bg-opacity-10 d-flex align-items-center justify-content-between">
+                        <h6 class="mb-0 text-success"><i class="fas fa-receipt me-2"></i> Notas Fiscais (NFC-e) deste Pedido</h6>
+                        <button class="btn btn-sm btn-success" onclick="abrirModalNfce(<?= $pedido['idpedido'] ?>, <?= $pedido['valor_total'] ?>)">
+                            <i class="fas fa-plus me-1"></i> Emitir NFC-e
+                        </button>
+                    </div>
+                    <div class="card-body py-2" id="notas-pedido-lista">
+                        <div class="text-center py-2"><div class="spinner-border spinner-border-sm text-success"></div></div>
                     </div>
                 </div>
             </div>
@@ -902,8 +943,8 @@ if ($tenant && $filial && $pedido['idmesa']) {
             }
             
             const formaPagamento = formaPagamentoElement.value;
-            const nomeClienteField = document.getElementById('nomeClienteMesa');
-            const telefoneClienteField = document.getElementById('telefoneClienteMesa');
+            const nomeClienteField = document.getElementById('nomeCliente');
+            const telefoneClienteField = document.getElementById('telefoneCliente');
             
             // Only proceed if both fields exist
             if (!nomeClienteField || !telefoneClienteField) {
@@ -921,6 +962,37 @@ if ($tenant && $filial && $pedido['idmesa']) {
                 nomeClienteField.placeholder = 'Cliente Mesa';
                 telefoneClienteField.placeholder = 'Telefone (opcional)';
             }
+        }
+
+        function promptCpfCnpjEEmitir(pedidoId, valorPago, onSuccess, onFail) {
+            Swal.fire({
+                title: 'CPF/CNPJ na nota fiscal?',
+                html: '<small class="text-muted">Opcional — deixe em branco para não incluir</small>' +
+                      '<input id="swal-cpfcnpj" class="swal2-input mt-2" placeholder="CPF ou CNPJ" maxlength="18">',
+                showCancelButton: true,
+                confirmButtonText: '<i class="fas fa-receipt me-1"></i> Emitir NFC-e',
+                cancelButtonText: 'Pular',
+                confirmButtonColor: '#198754',
+                cancelButtonColor: '#6c757d',
+                allowOutsideClick: false,
+                preConfirm: () => document.getElementById('swal-cpfcnpj')?.value?.trim() || null,
+            }).then(r => {
+                const cpfCnpj = (r.isConfirmed && r.value) ? r.value.replace(/\D/g, '') || null : null;
+                Swal.fire({ title: 'Emitindo NFC-e...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+                fetch('mvc/ajax/fiscal_info.php?action=emitir_nfce', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        pedido_id: pedidoId,
+                        cpf_cnpj: cpfCnpj,
+                        itens_override: [{ xProd: 'CONSUMO', qCom: 1, vUnCom: valorPago, NCM: '21069090', CFOP: '5102', uCom: 'UN', CSOSN: '102' }]
+                    })
+                })
+                .then(resp => resp.json())
+                .then(nfce => { if (nfce.success) onSuccess(nfce); else onFail(nfce.error || 'Erro desconhecido'); })
+                .catch(() => onFail('Falha de comunicação'));
+            });
         }
 
         function registrarPagamentoMesa(dados) {
@@ -955,18 +1027,69 @@ if ($tenant && $filial && $pedido['idmesa']) {
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
+                    const autoEmitirNfceAtivo = <?= $autoEmitirNfceConfig ? 'true' : 'false' ?>;
+                    const autoEmitir = autoEmitirNfceAtivo && ['PIX', 'Cartão Débito', 'Cartão Crédito'].includes(dados.formaPagamento);
+
                     if (data.mesa_liberada) {
-                        Swal.fire('Sucesso!', 'Mesa fechada e liberada com sucesso!', 'success').then(() => {
-                            window.location.href = 'index.php?view=dashboard';
-                        });
+                        if (autoEmitir) {
+                            promptCpfCnpjEEmitir(
+                                <?= $pedido['idpedido'] ?>,
+                                dados.valorPagar,
+                                nfce => Swal.fire({
+                                    title: 'Mesa fechada e NFC-e emitida!',
+                                    html: `Nota Fiscal nº <strong>${nfce.numero || ''}</strong> emitida com sucesso.`,
+                                    icon: 'success', confirmButtonText: 'Ir para o início'
+                                }).then(() => { window.location.href = 'index.php?view=dashboard'; }),
+                                err => Swal.fire({
+                                    title: 'Mesa fechada',
+                                    html: `<span class="text-warning">NFC-e não emitida: ${err}</span>`,
+                                    icon: 'warning', showDenyButton: true,
+                                    confirmButtonText: '<i class="fas fa-receipt"></i> Tentar emitir',
+                                    denyButtonText: 'Ir para o início',
+                                    confirmButtonColor: '#198754', denyButtonColor: '#6c757d',
+                                }).then(r => {
+                                    if (r.isConfirmed) abrirModalNfce(<?= $pedido['idpedido'] ?>, dados.valorPagar);
+                                    else window.location.href = 'index.php?view=dashboard';
+                                })
+                            );
+                        } else {
+                            Swal.fire({
+                                title: 'Mesa fechada!',
+                                text: 'Deseja emitir a NFC-e do pedido?',
+                                icon: 'success', showDenyButton: true,
+                                confirmButtonText: '<i class="fas fa-receipt"></i> Emitir NFC-e',
+                                denyButtonText: 'Ir para o início',
+                                confirmButtonColor: '#198754', denyButtonColor: '#6c757d',
+                            }).then(r => {
+                                if (r.isConfirmed) abrirModalNfce(<?= $pedido['idpedido'] ?>, <?= (float)$pedido['valor_total'] ?>);
+                                else window.location.href = 'index.php?view=dashboard';
+                            });
+                        }
                     } else if (data.saldo_restante !== undefined) {
-                        Swal.fire('Sucesso!', `Pagamento registrado! Saldo restante da mesa: R$ ${data.saldo_restante.toFixed(2).replace('.', ',')}`, 'success').then(() => {
-                            location.reload();
-                        });
+                        if (autoEmitir) {
+                            promptCpfCnpjEEmitir(
+                                <?= $pedido['idpedido'] ?>,
+                                dados.valorPagar,
+                                nfce => Swal.fire({
+                                    title: 'Pagamento e NFC-e registrados!',
+                                    html: `Nota Fiscal nº <strong>${nfce.numero || ''}</strong> emitida.<br>Saldo restante: <strong>R$ ${data.saldo_restante.toFixed(2).replace('.', ',')}</strong>`,
+                                    icon: 'success', confirmButtonText: 'Continuar'
+                                }).then(() => location.reload()),
+                                err => Swal.fire({
+                                    title: 'Pagamento registrado',
+                                    html: `Saldo restante: R$ ${data.saldo_restante.toFixed(2).replace('.', ',')}<br><span class="text-warning">NFC-e não emitida: ${err}</span>`,
+                                    icon: 'warning', confirmButtonText: 'Continuar'
+                                }).then(() => location.reload())
+                            );
+                        } else {
+                            Swal.fire({
+                                title: 'Pagamento registrado!',
+                                html: `Saldo restante da mesa: <strong>R$ ${data.saldo_restante.toFixed(2).replace('.', ',')}</strong>`,
+                                icon: 'success', confirmButtonText: 'Continuar'
+                            }).then(() => location.reload());
+                        }
                     } else {
-                        Swal.fire('Sucesso!', 'Pagamento registrado com sucesso!', 'success').then(() => {
-                            location.reload();
-                        });
+                        Swal.fire('Sucesso!', 'Pagamento registrado com sucesso!', 'success').then(() => location.reload());
                     }
                 } else {
                     Swal.fire('Erro!', data.message || data.error || 'Erro desconhecido', 'error');
@@ -1296,57 +1419,6 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         <label class="form-label">Descrição</label>
                         <textarea class="form-control" id="descricao" rows="2" placeholder="Observações sobre o pagamento..."></textarea>
                     </div>
-                    <div class="mb-3">
-                        <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="gerarNotaFiscal" onchange="toggleNotaFiscalOptions()">
-                            <label class="form-check-label" for="gerarNotaFiscal">
-                                <i class="fas fa-receipt me-1"></i>
-                                Gerar Nota Fiscal
-                            </label>
-                        </div>
-                    </div>
-                    <div id="notaFiscalOptions" style="display: none;">
-                        <div class="mb-3">
-                            <label class="form-label">Valor da Nota Fiscal</label>
-                            <div class="input-group">
-                                <span class="input-group-text">R$</span>
-                                <input type="number" class="form-control" id="valorNotaFiscal" step="0.01" min="0" value="${valorTotal.toFixed(2)}">
-                                <button type="button" class="btn btn-outline-secondary" onclick="document.getElementById('valorNotaFiscal').value = '${valorTotal.toFixed(2)}'">Valor Total</button>
-                            </div>
-                            <small class="text-muted">Valor que aparecerá na nota fiscal (pode ser diferente do valor do pedido)</small>
-                        </div>
-                        
-            <!-- Dados Fiscais do Cliente -->
-            <div class="mb-3">
-                <label class="form-label">Dados do Cliente <span class="text-muted">(Obrigatório para PIX)</span></label>
-                <div class="row">
-                    <div class="col-md-12 mb-2">
-                        <label class="form-label small">Email</label>
-                        <input type="email" class="form-control" id="clienteEmail" placeholder="cliente@email.com" value="<?= htmlspecialchars($pedido['cliente_email'] ?? '') ?>" oninput="togglePixFaturaButtonMesa(); togglePixFaturaButton();">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small">CPF</label>
-                        <input type="text" class="form-control" id="clienteCpf" placeholder="000.000.000-00" maxlength="14" oninput="formatarCPF(this); togglePixFaturaButtonMesa(); togglePixFaturaButton();">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label small">CNPJ</label>
-                        <input type="text" class="form-control" id="clienteCnpj" placeholder="00.000.000/0000-00" maxlength="18" oninput="formatarCNPJ(this)">
-                    </div>
-                </div>
-                <small class="text-muted">Informe Email e CPF/CNPJ para gerar a fatura PIX e nota fiscal</small>
-            </div>
-                        
-                        <div class="mb-3">
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" id="enviarWhatsApp" checked>
-                                <label class="form-check-label" for="enviarWhatsApp">
-                                    <i class="fab fa-whatsapp me-1"></i>
-                                    Enviar por WhatsApp
-                                </label>
-                            </div>
-                            <small class="text-muted">A nota fiscal será enviada automaticamente para o cliente via WhatsApp</small>
-                        </div>
-                    </div>
                 `,
                 showCancelButton: true,
                 confirmButtonText: 'Registrar Pagamento',
@@ -1369,9 +1441,6 @@ if ($tenant && $filial && $pedido['idmesa']) {
                     const nomeCliente = document.getElementById('nomeCliente').value;
                     const telefoneCliente = document.getElementById('telefoneCliente').value;
                     const descricao = document.getElementById('descricao').value;
-                    const gerarNotaFiscal = document.getElementById('gerarNotaFiscal').checked;
-                    const valorNotaFiscal = parseFloat(document.getElementById('valorNotaFiscal').value) || 0;
-                    const enviarWhatsApp = document.getElementById('enviarWhatsApp').checked;
                     
                     if (!formaPagamento) {
                         Swal.showValidationMessage('Forma de pagamento é obrigatória');
@@ -1414,30 +1483,6 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         }
                     }
                     
-                    // Validação da nota fiscal
-                    if (gerarNotaFiscal) {
-                        if (valorNotaFiscal <= 0) {
-                            Swal.showValidationMessage('Valor da nota fiscal deve ser maior que zero');
-                            return false;
-                        }
-                        
-                        const clienteCpf = document.getElementById('clienteCpf').value.trim();
-                        const clienteCnpj = document.getElementById('clienteCnpj').value.trim();
-                        
-                        // CPF/CNPJ é opcional para notas fiscais (depende do município)
-                        // Removida validação obrigatória
-                        
-                        if (clienteCpf && clienteCnpj) {
-                            Swal.showValidationMessage('Informe apenas CPF ou CNPJ, não ambos');
-                            return false;
-                        }
-                        
-                        if (enviarWhatsApp && (!telefoneCliente || telefoneCliente.trim() === '')) {
-                            Swal.showValidationMessage('Telefone é obrigatório para envio da nota fiscal por WhatsApp');
-                            return false;
-                        }
-                    }
-                    
                     return {
                         formaPagamento,
                         valorPagar,
@@ -1445,12 +1490,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         tipoDesconto,
                         nomeCliente,
                         telefoneCliente,
-                        descricao,
-                        gerarNotaFiscal,
-                        valorNotaFiscal,
-                        enviarWhatsApp,
-                        clienteCpf: document.getElementById('clienteCpf').value.trim(),
-                        clienteCnpj: document.getElementById('clienteCnpj').value.trim()
+                        descricao
                     };
                 }
             }).then((result) => {
@@ -1458,17 +1498,6 @@ if ($tenant && $filial && $pedido['idmesa']) {
                     registrarPagamento(result.value);
                 }
             });
-        }
-
-        function toggleNotaFiscalOptions() {
-            const gerarNotaFiscal = document.getElementById('gerarNotaFiscal').checked;
-            const notaFiscalOptions = document.getElementById('notaFiscalOptions');
-            
-            if (gerarNotaFiscal) {
-                notaFiscalOptions.style.display = 'block';
-            } else {
-                notaFiscalOptions.style.display = 'none';
-            }
         }
 
         function toggleFiadoFields() {
@@ -1864,15 +1893,6 @@ if ($tenant && $filial && $pedido['idmesa']) {
             formData.append('telefone_cliente', dados.telefoneCliente);
             formData.append('descricao', dados.descricao);
             
-            // Add invoice data if requested
-            if (dados.gerarNotaFiscal) {
-                formData.append('gerar_nota_fiscal', '1');
-                formData.append('valor_nota_fiscal', dados.valorNotaFiscal);
-                formData.append('enviar_whatsapp', dados.enviarWhatsApp ? '1' : '0');
-                formData.append('cliente_cpf', dados.clienteCpf);
-                formData.append('cliente_cnpj', dados.clienteCnpj);
-            }
-            
             // Add client data for processing
             if (dados.nomeCliente || dados.telefoneCliente) {
                 formData.append('dados_cliente', JSON.stringify({
@@ -1903,17 +1923,55 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         mensagem = 'Pagamento registrado com sucesso!';
                     }
                     
-                    // Add invoice information if generated
-                    if (data.nota_fiscal) {
-                        mensagem += `\n\n📄 Nota Fiscal: ${data.nota_fiscal.numero_nota || 'Gerada'}`;
-                        if (data.nota_fiscal.enviada_whatsapp) {
-                            mensagem += '\n📱 Enviada por WhatsApp';
-                        }
+                    const quitado = data.pedido && data.pedido.status_pagamento === 'quitado';
+                    const autoEmitirNfceAtivoR = <?= $autoEmitirNfceConfig ? 'true' : 'false' ?>;
+                    const autoEmitir = autoEmitirNfceAtivoR && ['PIX', 'Cartão Débito', 'Cartão Crédito'].includes(dados.formaPagamento);
+
+                    const irParaProximo = () => {
+                        if (quitado) window.location.href = 'index.php?view=dashboard';
+                        else location.reload();
+                    };
+
+                    if (autoEmitir) {
+                        promptCpfCnpjEEmitir(
+                            <?= $pedido['idpedido'] ?>,
+                            dados.valorPagar,
+                            nfce => Swal.fire({
+                                title: 'Pagamento e NFC-e registrados!',
+                                html: `${mensagem}<br><br>Nota Fiscal nº <strong>${nfce.numero || ''}</strong> emitida com sucesso.`,
+                                icon: 'success',
+                                confirmButtonText: quitado ? 'Ir para o início' : 'Continuar',
+                            }).then(irParaProximo),
+                            err => Swal.fire({
+                                title: 'Pagamento registrado',
+                                html: `${mensagem}<br><br><span class="text-warning"><i class="fas fa-exclamation-triangle"></i> NFC-e não emitida: ${err}</span>`,
+                                icon: 'warning',
+                                showDenyButton: true,
+                                confirmButtonText: '<i class="fas fa-receipt"></i> Tentar emitir',
+                                denyButtonText: quitado ? 'Ir para o início' : 'Continuar',
+                                confirmButtonColor: '#198754',
+                                denyButtonColor: '#6c757d',
+                            }).then(r => {
+                                if (r.isConfirmed) abrirModalNfce(<?= $pedido['idpedido'] ?>, dados.valorPagar);
+                                else irParaProximo();
+                            })
+                        );
+                    } else {
+                        Swal.fire({
+                            title: 'Sucesso!',
+                            text: mensagem,
+                            icon: 'success',
+                            showDenyButton: true,
+                            confirmButtonText: '<i class="fas fa-receipt"></i> Emitir NFC-e',
+                            denyButtonText: quitado ? 'Ir para o início' : 'Continuar',
+                            confirmButtonColor: '#198754',
+                            denyButtonColor: '#6c757d',
+                        }).then((r) => {
+                            if (r.isConfirmed) {
+                                abrirModalNfce(<?= $pedido['idpedido'] ?>, <?= (float)$pedido['valor_total'] ?>);
+                            } else irParaProximo();
+                        });
                     }
-                    
-                    Swal.fire('Sucesso!', mensagem, 'success').then(() => {
-                        location.reload();
-                    });
                 } else {
                     Swal.fire('Erro!', data.message || data.error || 'Erro desconhecido', 'error');
                 }
@@ -2033,5 +2091,65 @@ if ($tenant && $filial && $pedido['idmesa']) {
             calcularValorPorPessoa();
         });
     </script>
+
+<?php include __DIR__ . '/components/modal_nfce.php'; ?>
+
+<script>
+// Notas fiscais do pedido
+(function() {
+    const pedidoId = <?= (int)$pedido['idpedido'] ?>;
+
+    function carregarNotasPedido() {
+        fetch('mvc/ajax/fiscal_info.php?action=get_notas_pedido&pedido_id=' + pedidoId)
+            .then(r => r.json())
+            .then(data => {
+                const container = document.getElementById('notas-pedido-lista');
+                if (!data.success || !data.notas.length) {
+                    container.innerHTML = '<p class="text-muted small mb-0"><i class="fas fa-info-circle me-1"></i>Nenhuma NFC-e emitida para este pedido.</p>';
+                    return;
+                }
+                container.innerHTML = data.notas.map(n => {
+                    const badge = n.status === 'issued'
+                        ? '<span class="badge bg-success">Autorizada</span>'
+                        : '<span class="badge bg-danger">Cancelada</span>';
+                    const dt = n.data_emissao ? new Date(n.data_emissao).toLocaleString('pt-BR') : '';
+                    return `<div class="d-flex align-items-center justify-content-between border rounded p-2 mb-2">
+                        <div>
+                            <strong>NFC-e Nº ${n.numero_nota || '–'}</strong>
+                            <span class="ms-2">${badge}</span>
+                            <div class="text-muted small">${dt} &bull; R$ ${parseFloat(n.valor_total||0).toFixed(2).replace('.',',')}</div>
+                            ${n.chave_acesso ? '<code style="font-size:9px">' + n.chave_acesso.substring(0,22) + '…</code>' : ''}
+                        </div>
+                        <div class="d-flex gap-1">
+                            ${n.chave_acesso ? `<button class="btn btn-sm btn-outline-secondary" onclick="navigator.clipboard.writeText('${n.chave_acesso}')" title="Copiar chave"><i class="fas fa-copy"></i></button>` : ''}
+                            ${n.tem_xml ? `<button class="btn btn-sm btn-outline-success" onclick="window.open('mvc/ajax/fiscal_info.php?action=imprimir_nfce&nota_id=${n.id}','_blank','width=420,height=700,scrollbars=yes')" title="Imprimir NFC-e"><i class="fas fa-print"></i></button>` : ''}
+                            ${n.tem_xml ? `<button class="btn btn-sm btn-outline-primary" onclick="window.location.href='mvc/ajax/fiscal_info.php?action=download_xml&nota_id=${n.id}'" title="Baixar XML"><i class="fas fa-file-code"></i></button>` : ''}
+                            ${n.status === 'issued' ? `<button class="btn btn-sm btn-outline-danger" onclick="cancelarNotaFiscal(${n.id}, '${n.numero_nota || '–'}')" title="Cancelar NFC-e"><i class="fas fa-ban"></i></button>` : ''}
+                        </div>
+                    </div>`;
+                }).join('');
+            })
+            .catch(() => {});
+    }
+
+    document.addEventListener('DOMContentLoaded', carregarNotasPedido);
+
+    // Recarregar após emissão bem-sucedida
+    const origEmitir = window.emitirNfceConfirmado;
+    if (origEmitir) {
+        window._origEmitirConfirmado = origEmitir;
+    }
+    // Observer para recarregar quando step 3 mostrar sucesso
+    const obs = new MutationObserver(() => {
+        if (document.getElementById('nfce-resultado-ok') && !document.getElementById('nfce-resultado-ok').classList.contains('d-none')) {
+            carregarNotasPedido();
+        }
+    });
+    document.addEventListener('DOMContentLoaded', () => {
+        const passo3 = document.getElementById('nfce-passo-3');
+        if (passo3) obs.observe(passo3, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    });
+})();
+</script>
 </body>
 </html>

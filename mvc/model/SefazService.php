@@ -19,9 +19,33 @@ class SefazService {
     public function extrairDadosCertificado($pfxContent, $password, $tenantId) {
         $certs = [];
         if (!openssl_pkcs12_read($pfxContent, $certs, $password)) {
-            throw new \Exception('Senha do certificado incorreta ou arquivo inválido.');
+            // Certificados ICP-Brasil usam SHA1/RC2 que o OpenSSL 3.x desabilitou por padrão.
+            // Fallback: tenta via CLI com a flag -legacy.
+            $tmpPfx = tempnam(sys_get_temp_dir(), 'pfx_');
+            file_put_contents($tmpPfx, $pfxContent);
+            $tmpPem = tempnam(sys_get_temp_dir(), 'pem_');
+
+            exec('openssl pkcs12 -legacy -in ' . escapeshellarg($tmpPfx)
+                . ' -passin pass:' . escapeshellarg($password)
+                . ' -out ' . escapeshellarg($tmpPem)
+                . ' -nodes 2>/dev/null', $out, $rc);
+
+            @unlink($tmpPfx);
+
+            if ($rc !== 0) {
+                @unlink($tmpPem);
+                throw new \Exception('Senha do certificado incorreta ou arquivo inválido.');
+            }
+
+            $pemContent = file_get_contents($tmpPem);
+            @unlink($tmpPem);
+
+            if (!preg_match('/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/s', $pemContent, $m)) {
+                throw new \Exception('Não foi possível extrair o certificado do arquivo PFX.');
+            }
+            $certs['cert'] = $m[0];
         }
-        
+
         $certData = openssl_x509_parse($certs['cert']);
         
         // Save file locally
@@ -63,8 +87,8 @@ class SefazService {
         // Try to fetch more data using BrasilAPI
         $empresaData = $this->buscarDadosCnpj($cnpj);
         
-        // Update DB with certificate info
-        $q = "UPDATE tenants SET asaas_fiscal_info = COALESCE(asaas_fiscal_info, '{}'::jsonb) || ? WHERE id = ?";
+        // Update DB with certificate info (?::jsonb cast required — PDO binds as text)
+        $q = "UPDATE tenants SET asaas_fiscal_info = COALESCE(asaas_fiscal_info, '{}'::jsonb) || ?::jsonb WHERE id = ?";
         $st = $this->conn->prepare($q);
         $st->execute([json_encode([
             'certificado_path' => $fileName,
@@ -144,7 +168,7 @@ class SefazService {
         $stmt->execute([
             $data['tenant_id'],
             $data['filial_id'] ?? null,
-            $data['cnpj'],
+            preg_replace('/\D/', '', $data['cnpj']), // normaliza CNPJ
             $data['razao_social'],
             $data['nome_fantasia'],
             $data['inscricao_estadual'],
@@ -156,53 +180,79 @@ class SefazService {
         // For now, let's assume we use a 'sefaz_config' column or similar
         // Since I can't easily add columns to the DB right now, I'll use the asaas_fiscal_info column in tenants/filiais
         
-        $sefaz_config = [
-            'ambiente' => $data['ambiente'],
-            'csc' => $data['csc'],
-            'csc_id' => $data['csc_id'],
-            'proxima_nota' => $data['proxima_nota'],
-            'serie' => $data['serie']
+        // Atualiza apenas os campos sefaz individualmente para não sobrescrever certificado_path/senha
+        $fields = [
+            'ambiente'           => $data['ambiente'],
+            'csc'                => $data['csc'],
+            'csc_id'             => $data['csc_id'],
+            'proxima_nota'       => (int)$data['proxima_nota'],
+            'serie'              => $data['serie'],
+            'contador_email'     => $data['contador_email']     ?? '',
+            'contador_frequencia'=> $data['contador_frequencia'] ?? '',
+            'smtp_host'          => $data['smtp_host']          ?? '',
+            'smtp_port'          => $data['smtp_port']          ?? '',
+            'smtp_user'          => $data['smtp_user']          ?? '',
+            'smtp_pass'          => $data['smtp_pass']          ?? '',
+            'smtp_from'          => $data['smtp_from']          ?? '',
+            'smtp_from_name'     => $data['smtp_from_name']     ?? '',
+            'auto_emitir_nfce'   => isset($data['auto_emitir_nfce']) ? (bool)$data['auto_emitir_nfce'] : true,
         ];
-        
-        if ($data['filial_id']) {
-            $q = "UPDATE filiais SET asaas_fiscal_info = COALESCE(asaas_fiscal_info, '{}'::jsonb) || ? WHERE id = ?";
-            $st = $this->conn->prepare($q);
-            $st->execute([json_encode(['sefaz' => $sefaz_config]), $data['filial_id']]);
-        } else {
-            $q = "UPDATE tenants SET asaas_fiscal_info = COALESCE(asaas_fiscal_info, '{}'::jsonb) || ? WHERE id = ?";
-            $st = $this->conn->prepare($q);
-            $st->execute([json_encode(['sefaz' => $sefaz_config]), $data['tenant_id']]);
+
+        $tableCol = $data['filial_id'] ? ['filiais', 'id', $data['filial_id']] : ['tenants', 'id', $data['tenant_id']];
+        [$table, $col, $id] = $tableCol;
+
+        // Garante que o objeto sefaz exista e atualiza cada campo individualmente
+        $q = "UPDATE {$table} SET asaas_fiscal_info =
+              COALESCE(asaas_fiscal_info, '{}'::jsonb) || '{\"sefaz\": {}}'::jsonb
+              WHERE asaas_fiscal_info->'sefaz' IS NULL AND {$col} = ?";
+        $this->conn->prepare($q)->execute([$id]);
+
+        foreach ($fields as $key => $val) {
+            $q2 = "UPDATE {$table} SET asaas_fiscal_info =
+                   jsonb_set(COALESCE(asaas_fiscal_info, '{}'::jsonb), '{sefaz,{$key}}', ?::jsonb, true)
+                   WHERE {$col} = ?";
+            $this->conn->prepare($q2)->execute([json_encode($val), $id]);
         }
         
         return true;
     }
     
     /**
-     * Get SEFAZ config for tenant
+     * Get SEFAZ config for tenant (or filial when filialId provided)
      */
-    public function getSefazConfig($tenantId) {
-        $query = "SELECT t.asaas_fiscal_info, i.razao_social, i.cnpj, i.nome_fantasia, i.inscricao_estadual, i.endereco
-                  FROM tenants t
-                  LEFT JOIN informacoes_fiscais i ON t.id = i.tenant_id AND i.active = true
-                  WHERE t.id = ?
-                  ORDER BY i.created_at DESC LIMIT 1";
-        
-        $stmt = $this->conn->prepare($query);
-        $stmt->execute([$tenantId]);
+    public function getSefazConfig($tenantId, $filialId = null) {
+        if ($filialId) {
+            // Lê asaas_fiscal_info da filial específica
+            $query = "SELECT f.asaas_fiscal_info, i.razao_social, i.cnpj, i.nome_fantasia, i.inscricao_estadual, i.endereco, i.regime_tributario
+                      FROM filiais f
+                      LEFT JOIN informacoes_fiscais i ON i.tenant_id = f.tenant_id AND i.active = true
+                      WHERE f.id = ?
+                      ORDER BY i.created_at DESC LIMIT 1";
+            $stmt = $this->conn->prepare($query);
+            $stmt->execute([$filialId]);
+        } else {
+            $query = "SELECT t.asaas_fiscal_info, i.razao_social, i.cnpj, i.nome_fantasia, i.inscricao_estadual, i.endereco, i.regime_tributario
+                      FROM tenants t
+                      LEFT JOIN informacoes_fiscais i ON t.id = i.tenant_id AND i.active = true
+                      WHERE t.id = ?
+                      ORDER BY i.created_at DESC LIMIT 1";
+            $stmt = $this->conn->prepare($query);
+            $stmt->execute([$tenantId]);
+        }
+
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-        
         if (!$row) return null;
-        
+
         $fiscal_json = json_decode($row['asaas_fiscal_info'], true);
         $sefaz = $fiscal_json['sefaz'] ?? [];
-        
+
         $endereco = json_decode($row['endereco'], true);
-        
+
         return array_merge($row, $sefaz, [
-            'uf' => $endereco['uf'] ?? $sefaz['uf'] ?? 'SP', // Default to SP if not found
-            'certificado_path' => $fiscal_json['certificado_path'] ?? null,
-            'certificado_senha' => $fiscal_json['certificado_senha'] ?? null,
-            'certificado_vencimento' => $fiscal_json['certificado_vencimento'] ?? null
+            'uf'                    => $endereco['uf'] ?? $sefaz['uf'] ?? 'SP',
+            'certificado_path'      => $fiscal_json['certificado_path']      ?? null,
+            'certificado_senha'     => $fiscal_json['certificado_senha']     ?? null,
+            'certificado_vencimento'=> $fiscal_json['certificado_vencimento'] ?? null,
         ]);
     }
     
@@ -238,7 +288,7 @@ class SefazService {
         ]);
         
         try {
-            $certificate = \NFePHP\Common\Certificate::readPfx($pfxContent, $password);
+            $certificate = $this->loadCertificateCompat($pfxContent, $password);
             $tools = new \NFePHP\NFe\Tools($configJson, $certificate);
             $tools->model('65'); // NFC-e
             
@@ -270,28 +320,130 @@ class SefazService {
     /**
      * Emit NFC-e (Cupom Fiscal) for a given order
      */
-    public function emitirNfce($pedidoId, $tenantId) {
+    /**
+     * Returns items for preview in the NFC-e modal.
+     * $modo: 'detalhado' | 'agrupado' | 'simplificado'
+     */
+    public function getItensPedido($pedidoId, $tenantId, $modo = 'detalhado', $descricao = '') {
+        $queryPedido = "SELECT * FROM pedido WHERE idpedido = ? AND tenant_id = ?";
+        $stmtP = $this->conn->prepare($queryPedido);
+        $stmtP->execute([$pedidoId, $tenantId]);
+        $pedido = $stmtP->fetch(\PDO::FETCH_ASSOC);
+        if (!$pedido) throw new \Exception('Pedido não encontrado.');
+
+        $rawItems = $this->fetchPedidoItens($pedidoId);
+        return $this->buildItens($rawItems, (float)$pedido['valor_total'], $modo, $descricao);
+    }
+
+    private function fetchPedidoItens($pedidoId) {
+        $q = "SELECT i.*, p.nome as produto_nome, p.ncm, p.cest, p.cfop, p.csosn, c.nome as categoria_nome
+              FROM pedido_itens i
+              JOIN produtos p ON i.produto_id = p.id
+              LEFT JOIN categorias c ON p.categoria_id = c.id
+              WHERE i.pedido_id = ?";
+        $st = $this->conn->prepare($q);
+        $st->execute([$pedidoId]);
+        return $st->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    private function buildItens(array $rawItems, float $totalPedido, string $modo, string $descricao = '') {
+        if ($modo === 'simplificado') {
+            $desc = trim($descricao) ?: 'Consumo';
+            return [[
+                'cProd'   => '9999',
+                'xProd'   => strtoupper($desc),
+                'NCM'     => '21069090',
+                'CFOP'    => '5102',
+                'uCom'    => 'UN',
+                'qCom'    => 1,
+                'vUnCom'  => $totalPedido,
+                'vProd'   => $totalPedido,
+                'CSOSN'   => '102',
+            ]];
+        }
+
+        if ($modo === 'agrupado') {
+            $grupos = [];
+            foreach ($rawItems as $item) {
+                $catNome = strtolower($item['categoria_nome'] ?? '');
+                $isBebida = preg_match('/bebida|cerveja|refrigerante|suco|drink|agua|vinho|chop|chope|cachaça/i', $catNome . ' ' . $item['produto_nome']);
+                $grupo = $isBebida ? 'BEBIDAS' : 'ALIMENTOS';
+                if (!isset($grupos[$grupo])) {
+                    $grupos[$grupo] = ['total' => 0, 'qtd' => 0, 'ncm' => $isBebida ? '22029000' : '21069090'];
+                }
+                $grupos[$grupo]['total'] += (float)$item['valor_total'];
+                $grupos[$grupo]['qtd']   += (int)$item['quantidade'];
+            }
+            $result = [];
+            $i = 1;
+            foreach ($grupos as $nome => $g) {
+                $result[] = [
+                    'cProd'  => (string)$i,
+                    'xProd'  => $nome . ' (' . $g['qtd'] . ' ' . ($g['qtd'] == 1 ? 'item' : 'itens') . ')',
+                    'NCM'    => $g['ncm'],
+                    'CFOP'   => '5102',
+                    'uCom'   => 'UN',
+                    'qCom'   => 1,
+                    'vUnCom' => $g['total'],
+                    'vProd'  => $g['total'],
+                    'CSOSN'  => '102',
+                ];
+                $i++;
+            }
+            return $result;
+        }
+
+        // detalhado (default)
+        $result = [];
+        foreach ($rawItems as $item) {
+            $result[] = [
+                'cProd'  => (string)$item['produto_id'],
+                'xProd'  => strtoupper($item['produto_nome']),
+                'NCM'    => $item['ncm'] ?: '21069090',
+                'CFOP'   => $item['cfop'] ?: '5102',
+                'uCom'   => 'UN',
+                'qCom'   => (int)$item['quantidade'],
+                'vUnCom' => (float)$item['valor_unitario'],
+                'vProd'  => (float)$item['valor_total'],
+                'CSOSN'  => $item['csosn'] ?: '102',
+            ];
+        }
+        return $result;
+    }
+
+    public function emitirNfce($pedidoId, $tenantId, array $opcoes = []) {
         $config = $this->getSefazConfig($tenantId);
         if (!$config || empty($config['certificado_path'])) {
             throw new \Exception('Configuração ou certificado não encontrados.');
         }
-        
+
         // 1. Fetch Order Data
         $queryPedido = "SELECT * FROM pedido WHERE idpedido = ? AND tenant_id = ?";
         $stmtP = $this->conn->prepare($queryPedido);
         $stmtP->execute([$pedidoId, $tenantId]);
         $pedido = $stmtP->fetch(\PDO::FETCH_ASSOC);
-        
+
         if (!$pedido) throw new \Exception('Pedido não encontrado.');
-        
-        // 2. Fetch Items
-        $queryItems = "SELECT i.*, p.nome as produto_nome, p.ncm, p.cest, p.cfop, p.csosn 
-                       FROM pedido_itens i 
-                       JOIN produtos p ON i.produto_id = p.id 
-                       WHERE i.pedido_id = ?";
-        $stmtI = $this->conn->prepare($queryItems);
-        $stmtI->execute([$pedidoId]);
-        $items = $stmtI->fetchAll(\PDO::FETCH_ASSOC);
+
+        // 2. Build items based on mode (or use override from frontend)
+        $modo      = $opcoes['modo']      ?? 'detalhado';
+        $descricao = $opcoes['descricao'] ?? '';
+        if (!empty($opcoes['itens_override']) && is_array($opcoes['itens_override'])) {
+            $items = $opcoes['itens_override'];
+            // Re-number cProd sequentially
+            foreach ($items as $k => $it) {
+                $items[$k]['cProd'] = (string)($k + 1);
+                // Ensure required fields have defaults
+                $items[$k]['NCM']  = $it['NCM']  ?? '21069090';
+                $items[$k]['CFOP'] = $it['CFOP']  ?? '5102';
+                $items[$k]['uCom'] = $it['uCom']  ?? 'UN';
+                $items[$k]['CSOSN']= $it['CSOSN'] ?? '102';
+                $items[$k]['vProd']= round((float)($it['qCom'] ?? 1) * (float)($it['vUnCom'] ?? 0), 2);
+            }
+        } else {
+            $rawItems = $this->fetchPedidoItens($pedidoId);
+            $items    = $this->buildItens($rawItems, (float)$pedido['valor_total'], $modo, $descricao);
+        }
         
         // 3. Configuration for NFePHP
         $configJson = json_encode([
@@ -308,7 +460,7 @@ class SefazService {
         ]);
         
         $pfxPath = __DIR__ . '/../../storage/certs/' . $config['certificado_path'];
-        $certificate = \NFePHP\Common\Certificate::readPfx(file_get_contents($pfxPath), $config['certificado_senha']);
+        $certificate = $this->loadCertificateCompat(file_get_contents($pfxPath), $config['certificado_senha']);
         
         $make = new \NFePHP\NFe\Make();
         
@@ -318,7 +470,11 @@ class SefazService {
         $make->taginfNFe($std);
         
         $std = new \stdClass();
-        $std->cUF = \NFePHP\Common\Keys::getCUF($config['uf']);
+        $ufCodes = ['AC'=>12,'AL'=>27,'AP'=>16,'AM'=>13,'BA'=>29,'CE'=>23,'DF'=>53,'ES'=>32,
+                    'GO'=>52,'MA'=>21,'MT'=>51,'MS'=>50,'MG'=>31,'PA'=>15,'PB'=>25,'PR'=>41,
+                    'PE'=>26,'PI'=>22,'RJ'=>33,'RN'=>24,'RS'=>43,'RO'=>11,'RR'=>14,'SC'=>42,
+                    'SP'=>35,'SE'=>28,'TO'=>17];
+        $std->cUF = $ufCodes[strtoupper($config['uf'])] ?? 35;
         $std->cNF = rand(10000000, 99999999);
         $std->natOp = 'VENDA';
         $std->mod = 65; // NFC-e
@@ -342,9 +498,13 @@ class SefazService {
         // Issuer
         $std = new \stdClass();
         $std->xNome = $config['razao_social'];
-        $std->xFant = $config['nome_fantasia'];
+        // xFant é opcional: só inclui se diferente da razão social e com pelo menos 2 chars
+        $xFant = trim($config['nome_fantasia'] ?? '');
+        if (strlen($xFant) >= 2 && strtoupper($xFant) !== strtoupper($config['razao_social'])) {
+            $std->xFant = $xFant;
+        }
         $std->IE = preg_replace('/\D/', '', $config['inscricao_estadual']);
-        $std->CRT = $config['regime_tributario'];
+        $std->CRT = (int)($config['regime_tributario'] ?? 1); // 1=Simples Nacional
         $std->CNPJ = preg_replace('/\D/', '', $config['cnpj']);
         $make->tagemit($std);
         
@@ -364,47 +524,63 @@ class SefazService {
         // Destinatário (Consumer) - Optional for NFC-e under certain amount
         // If customer info is present, we could add it
         
+        // Destinatário (CPF/CNPJ opcional)
+        $cpfCnpj = preg_replace('/\D/', '', $opcoes['cpf_cnpj'] ?? '');
+        if (!empty($cpfCnpj)) {
+            $std = new \stdClass();
+            if (strlen($cpfCnpj) === 14) {
+                $std->CNPJ = $cpfCnpj;
+            } else {
+                $std->CPF = $cpfCnpj;
+            }
+            $std->indIEDest = 9;
+            $make->tagdest($std);
+        }
+
         // Products
         $count = 1;
         foreach ($items as $item) {
             $std = new \stdClass();
             $std->item = $count;
-            $std->cProd = $item['produto_id'];
-            $std->xProd = $item['produto_nome'];
-            $std->NCM = $item['ncm'] ?: '21069090'; // Default
-            $std->CFOP = $item['cfop'] ?: '5102'; // Default
-            $std->uCom = 'UN';
-            $std->qCom = $item['quantidade'];
-            $std->vUnCom = $item['valor_unitario'];
-            $std->vProd = $item['valor_total'];
-            $std->uTrib = 'UN';
-            $std->qTrib = $item['quantidade'];
-            $std->vUnTrib = $item['valor_unitario'];
+            $std->cProd = $item['cProd'];
+            $std->cEAN = 'SEM GTIN';
+            $std->xProd = $item['xProd'];
+            $std->NCM = $item['NCM'];
+            $std->CFOP = $item['CFOP'];
+            $std->uCom = $item['uCom'];
+            $std->qCom = $item['qCom'];
+            $std->vUnCom = $item['vUnCom'];
+            $std->vProd = $item['vProd'];
+            $std->uTrib = $item['uCom'];
+            $std->qTrib = $item['qCom'];
+            $std->vUnTrib = $item['vUnCom'];
+            $std->cEANTrib = 'SEM GTIN';
             $std->indTot = 1;
             $make->tagprod($std);
-            
-            // ICMS (Simplificado)
+
             $std = new \stdClass();
             $std->item = $count;
             $std->orig = 0;
-            $std->CSOSN = $item['csosn'] ?: '102'; // Default for Simples Nacional
+            $std->CSOSN = $item['CSOSN'];
             $make->tagICMSSN($std);
-            
-            // PIS (Isento/Outros)
+
             $std = new \stdClass();
             $std->item = $count;
             $std->CST = '07';
             $make->tagPIS($std);
-            
-            // COFINS (Isento/Outros)
+
             $std = new \stdClass();
             $std->item = $count;
             $std->CST = '07';
             $make->tagCOFINS($std);
-            
+
             $count++;
         }
         
+        // Total a partir dos itens (usa itens editados se override, senão valor do pedido)
+        $totalNota = round(array_sum(array_column($items, 'vProd')), 2);
+        if ($totalNota <= 0) $totalNota = (float)$pedido['valor_total'];
+
         // Totals
         $std = new \stdClass();
         $std->vBC = 0;
@@ -412,7 +588,7 @@ class SefazService {
         $std->vICMSDeson = 0;
         $std->vBCST = 0;
         $std->vST = 0;
-        $std->vProd = $pedido['valor_total'];
+        $std->vProd = $totalNota;
         $std->vFrete = 0;
         $std->vSeg = 0;
         $std->vDesc = 0;
@@ -421,22 +597,22 @@ class SefazService {
         $std->vPIS = 0;
         $std->vCOFINS = 0;
         $std->vOutro = 0;
-        $std->vNF = $pedido['valor_total'];
+        $std->vNF = $totalNota;
         $make->tagICMSTot($std);
-        
+
         // Transport
         $std = new \stdClass();
         $std->modFrete = 9; // Sem frete
         $make->tagtransp($std);
-        
+
         // Payments
         $std = new \stdClass();
         $std->vTroco = 0;
         $make->tagpag($std);
-        
+
         $std = new \stdClass();
         $std->tPag = '01'; // Money by default, should be dynamic
-        $std->vPag = $pedido['valor_total'];
+        $std->vPag = $totalNota;
         $std->indPag = 0; // Pagamento à vista
         $make->tagdetPag($std);
         
@@ -445,53 +621,273 @@ class SefazService {
         
         // Sign
         $tools = new \NFePHP\NFe\Tools($configJson, $certificate);
+        $tools->model(65); // NFC-e
         $signedXml = $tools->signNFe($xml);
         
         // Send
         $idLote = str_pad($config['proxima_nota'], 15, '0', STR_PAD_LEFT);
         $resp = $tools->sefazEnviaLote([$signedXml], $idLote, 1); // 1 = Síncrono
-        
+
         $st = new \NFePHP\NFe\Common\Standardize();
         $stdRes = $st->toStd($resp);
-        
+
         if ($stdRes->cStat != 103 && $stdRes->cStat != 104) {
             throw new \Exception("Erro ao enviar: " . $stdRes->xMotivo);
         }
-        
+
         $prot = $stdRes->protNFe;
-        if ($prot->infProt->cStat != 100) {
-            throw new \Exception("Rejeição SEFAZ: " . $prot->infProt->xMotivo);
+        $cStat = (int)$prot->infProt->cStat;
+
+        $xMotivo = (string)($prot->infProt->xMotivo ?? '');
+
+        // 100 = autorizado
+        if ($cStat !== 100) {
+            // 204/539 = duplicidade com chave diferente (tentativa anterior foi ao SEFAZ mas DB falhou)
+            // Detectamos também por texto do xMotivo como fallback
+            $isDuplicidade = in_array($cStat, [204, 539, 205, 206])
+                || stripos($xMotivo, 'Duplicidade') !== false
+                || stripos($xMotivo, 'diferença na Chave') !== false;
+
+            if ($isDuplicidade) {
+                $this->incrementarNumeroNota($tenantId, $config['filial_id'] ?? null);
+                $newNum = (int)($config['proxima_nota'] ?? 1) + 1;
+                throw new \Exception(
+                    "A nota nº {$config['proxima_nota']} já foi enviada ao SEFAZ anteriormente. " .
+                    "A numeração foi avançada para {$newNum}. " .
+                    "Feche este modal e clique em 'Emitir NFC-e' novamente."
+                );
+            }
+
+            throw new \Exception("Rejeição SEFAZ: " . $xMotivo);
         }
-        
-        // Save to Database
-        $this->salvarNotaNoDb($pedidoId, $tenantId, $signedXml, $prot->infProt);
-        
-        // Increment next note number
-        $this->incrementarNumeroNota($tenantId, $config['filial_id']);
-        
+
+        // Nota autorizada — incrementa ANTES do DB save para garantir que avança
+        // mesmo se o banco falhar
+        $this->incrementarNumeroNota($tenantId, $config['filial_id'] ?? null);
+
+        $chave  = (string)$prot->infProt->chNFe;
+        $tpAmb  = (int)$config['ambiente'];
+
+        // Extrai a URL do QR code diretamente do XML assinado (NFePHP já embute a URL correta por UF)
+        $domQr = new \DOMDocument();
+        $domQr->loadXML($signedXml);
+        $qrNode = $domQr->getElementsByTagName('qrCode')->item(0);
+        $qrUrl  = $qrNode ? $qrNode->nodeValue : '';
+
+        // Estrutura da chave NFC-e: cUF(2)+AAMM(4)+CNPJ(14)+mod(2)+serie(3)+nNF(9)+...
+        // posição 25 = início do nNF (9 dígitos)
+        $nNF = ltrim(substr($chave, 25, 9), '0') ?: '0';
+
+        // Save to Database (falha aqui não desfaz a nota no SEFAZ)
+        try {
+            $this->salvarNotaNoDb($pedidoId, $tenantId, $signedXml, $prot->infProt, $totalNota, $nNF, $cpfCnpj ?? '');
+        } catch (\Exception $e) {
+            error_log("SefazService: nota autorizada mas falhou ao salvar no banco: " . $e->getMessage());
+        }
+
         return [
-            'success' => true,
-            'chave' => (string)$prot->infProt->chNFe,
-            'numero' => (string)$prot->infProt->nProt
+            'success'   => true,
+            'chave'     => $chave,
+            'numero'    => $nNF,
+            'itens'     => $items,
+            'qrcode'    => $qrUrl,
+            'tpAmb'     => $tpAmb,
+            'totalNota' => $totalNota,
+            'emitente'  => [
+                'xNome'  => $config['razao_social'],
+                'xFant'  => $config['nome_fantasia'] ?? '',
+                'CNPJ'   => preg_replace('/\D/', '', $config['cnpj']),
+                'IE'     => $config['inscricao_estadual'] ?? '',
+                'xLgr'   => $endereco['logradouro'] ?? '',
+                'nro'    => $endereco['numero'] ?? '',
+                'xBairro'=> $endereco['bairro'] ?? '',
+                'xMun'   => $endereco['cidade'] ?? '',
+                'UF'     => $config['uf'],
+                'CEP'    => $endereco['cep'] ?? '',
+            ],
         ];
     }
     
-    private function salvarNotaNoDb($pedidoId, $tenantId, $xml, $infProt) {
-        $query = "INSERT INTO notas_fiscais 
-                  (tenant_id, pedido_id, numero_nota, serie_nota, chave_acesso, 
-                   status, valor_total, xml_content, provedor, created_at) 
-                  VALUES (?, ?, ?, ?, ?, 'issued', ?, ?, 'sefaz', CURRENT_TIMESTAMP)";
-        
+    /**
+     * Carrega certificado PFX com compatibilidade para OpenSSL 3.x.
+     * Certificados ICP-Brasil A1 usam SHA1/RC2 (desabilitados por padrão no OpenSSL 3.x).
+     * Solução: converte para PKCS12 moderno via CLI -legacy antes de passar ao NFePHP.
+     */
+    private function loadCertificateCompat(string $pfxContent, string $password): \NFePHP\Common\Certificate {
+        try {
+            return \NFePHP\Common\Certificate::readPfx($pfxContent, $password);
+        } catch (\Exception $e) {
+            if (stripos($e->getMessage(), 'unsupported') === false
+                && stripos($e->getMessage(), 'routines') === false
+                && stripos($e->getMessage(), 'mac verify') === false) {
+                throw $e;
+            }
+        }
+
+        // Fallback: re-encoda o PFX com algoritmos modernos usando openssl CLI -legacy
+        $tmpIn  = tempnam(sys_get_temp_dir(), 'pfxin_');
+        $tmpPem = tempnam(sys_get_temp_dir(), 'pfxpem_');
+        $tmpOut = tempnam(sys_get_temp_dir(), 'pfxout_');
+        file_put_contents($tmpIn, $pfxContent);
+
+        // 1) Exporta para PEM (suporta SHA1/RC2 via -legacy)
+        exec('openssl pkcs12 -legacy -in ' . escapeshellarg($tmpIn)
+            . ' -passin pass:' . escapeshellarg($password)
+            . ' -out ' . escapeshellarg($tmpPem)
+            . ' -nodes 2>/dev/null', $o1, $rc1);
+        @unlink($tmpIn);
+
+        if ($rc1 !== 0) {
+            @unlink($tmpPem);
+            throw new \Exception('Certificado inválido ou senha incorreta.');
+        }
+
+        // 2) Re-empacota como PKCS12 moderno (AES-256)
+        $newPass = bin2hex(random_bytes(8));
+        exec('openssl pkcs12 -export -in ' . escapeshellarg($tmpPem)
+            . ' -passout pass:' . escapeshellarg($newPass)
+            . ' -out ' . escapeshellarg($tmpOut)
+            . ' 2>/dev/null', $o2, $rc2);
+        @unlink($tmpPem);
+
+        if ($rc2 !== 0) {
+            @unlink($tmpOut);
+            throw new \Exception('Falha ao converter certificado para formato compatível com OpenSSL 3.x.');
+        }
+
+        $newPfx = file_get_contents($tmpOut);
+        @unlink($tmpOut);
+
+        return \NFePHP\Common\Certificate::readPfx($newPfx, $newPass);
+    }
+
+    private function salvarNotaNoDb($pedidoId, $tenantId, $xml, $infProt, float $valorTotal = 0, string $nNF = '0', string $docDest = '') {
+        $chave   = (string)($infProt->chNFe ?? '');
+        $serie   = ltrim(substr($chave, 22, 3), '0') ?: '1';
+        $nProt   = (string)($infProt->nProt ?? '');
+        $dhRec   = (string)($infProt->dhRecbto ?? '');
+        $resp    = json_encode(['nProt' => $nProt, 'dhRecbto' => $dhRec]);
+        $docDest = preg_replace('/\D/', '', $docDest) ?: null;
+
+        $query = "INSERT INTO notas_fiscais
+                  (tenant_id, pedido_id, asaas_invoice_id, numero_nota, serie_nota,
+                   chave_acesso, status, valor_total, xml_content, asaas_response,
+                   documento_destinatario, data_emissao, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, 'issued', ?, ?, ?::jsonb, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                  ON CONFLICT (asaas_invoice_id) DO NOTHING";
         $stmt = $this->conn->prepare($query);
         $stmt->execute([
             $tenantId,
             $pedidoId,
-            (string)$infProt->nNF ?? '0',
-            '1', // Serie
-            (string)$infProt->chNFe,
-            0, // valor_total - should be from pedido
-            $xml
+            'nfce-' . $chave,
+            $nNF,
+            $serie,
+            $chave,
+            $valorTotal,
+            $xml,
+            $resp,
+            $docDest,
         ]);
+    }
+
+    /**
+     * Cancela uma NFC-e já autorizada no SEFAZ
+     */
+    public function cancelarNfce(int $notaId, int $tenantId, string $xJust): array {
+        if (mb_strlen(trim($xJust)) < 15) {
+            throw new \Exception('A justificativa precisa ter ao menos 15 caracteres.');
+        }
+
+        // Busca a nota no banco
+        $stmt = $this->conn->prepare(
+            "SELECT chave_acesso, xml_content, asaas_response FROM notas_fiscais WHERE id = ? AND tenant_id = ? AND status = 'issued'"
+        );
+        $stmt->execute([$notaId, $tenantId]);
+        $nota = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        if (!$nota) throw new \Exception('Nota não encontrada ou já cancelada.');
+
+        $chave = $nota['chave_acesso'];
+        $resp  = json_decode($nota['asaas_response'], true);
+        $nProt = $resp['nProt'] ?? '';
+
+        // Fallback 1: extrai nProt do XML armazenado
+        if (empty($nProt) && !empty($nota['xml_content'])) {
+            if (preg_match('/<nProt>(\d+)<\/nProt>/', $nota['xml_content'], $m)) {
+                $nProt = $m[1];
+            }
+        }
+
+        $config = $this->getSefazConfig($tenantId);
+        if (!$config || empty($config['certificado_path'])) {
+            throw new \Exception('Configuração ou certificado não encontrados.');
+        }
+
+        $pfxPath     = __DIR__ . '/../../storage/certs/' . $config['certificado_path'];
+        $certificate = $this->loadCertificateCompat(file_get_contents($pfxPath), $config['certificado_senha']);
+
+        $configJson = json_encode([
+            "atualizacao" => date('Y-m-d H:i:s'),
+            "tpAmb"       => (int)$config['ambiente'],
+            "razaosocial" => $config['razao_social'],
+            "cnpj"        => preg_replace('/\D/', '', $config['cnpj']),
+            "siglaUF"     => $config['uf'],
+            "schemes"     => "PL_009_V4",
+            "versao"      => "4.00",
+            "tokenIBPT"   => "",
+            "CSC"         => $config['csc'],
+            "CSCid"       => $config['csc_id'],
+        ]);
+
+        // Fallback 2: consulta SEFAZ para obter o protocolo (notas sem nProt no banco)
+        if (empty($nProt)) {
+            try {
+                $toolsConsulta = new \NFePHP\NFe\Tools($configJson, $certificate);
+                $toolsConsulta->model(65);
+                $respConsulta = $toolsConsulta->sefazConsultaChave($chave);
+                $st = new \NFePHP\NFe\Common\Standardize();
+                $stdC = $st->toStd($respConsulta);
+                $nProt = (string)($stdC->protNFe->infProt->nProt
+                                ?? $stdC->retConsSitNFe->protNFe->infProt->nProt
+                                ?? '');
+            } catch (\Exception $e) {
+                error_log("SefazService cancelarNfce: consulta SEFAZ falhou: " . $e->getMessage());
+            }
+        }
+
+        if (empty($nProt)) {
+            throw new \Exception('Protocolo de autorização não encontrado. Verifique a situação da nota no SEFAZ.');
+        }
+
+        $tools = new \NFePHP\NFe\Tools($configJson, $certificate);
+        $tools->model(65);
+
+        $respXml = $tools->sefazCancela($chave, trim($xJust), $nProt);
+
+        $st     = new \NFePHP\NFe\Common\Standardize();
+        $stdRes = $st->toStd($respXml);
+
+        // Pode vir dentro de retEvento ou retCancNFe
+        $cStat   = (int)($stdRes->retEvento->infEvento->cStat
+                      ?? $stdRes->cStat
+                      ?? 0);
+        $xMotivo = (string)($stdRes->retEvento->infEvento->xMotivo
+                      ?? $stdRes->xMotivo
+                      ?? 'Erro desconhecido');
+
+        // 101 = cancelamento homologado; 155 = NF-e autorizada há mais de 24h (aceito em hom)
+        if (!in_array($cStat, [101, 135, 155])) {
+            throw new \Exception("SEFAZ: [{$cStat}] {$xMotivo}");
+        }
+
+        // Marca como cancelada no banco
+        $upd = $this->conn->prepare(
+            "UPDATE notas_fiscais SET status = 'cancelled', data_cancelamento = CURRENT_TIMESTAMP,
+             observacoes = ? WHERE id = ? AND tenant_id = ?"
+        );
+        $upd->execute([trim($xJust), $notaId, $tenantId]);
+
+        return ['success' => true, 'message' => $xMotivo];
     }
     
     private function incrementarNumeroNota($tenantId, $filialId) {

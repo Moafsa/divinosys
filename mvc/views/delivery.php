@@ -372,7 +372,7 @@ foreach ($pedidos as $pedido) {
     <script>
         // Dados do estabelecimento
         const estabelecimento = {
-            nome: <?php echo json_encode($filial['nome'] ?? 'Divino Lanches'); ?>,
+            nome: <?php echo json_encode($filial['nome'] ?? 'Meu estabelecimento'); ?>,
             endereco: <?php echo json_encode($filial['endereco'] ?? ''); ?>,
             telefone: <?php echo json_encode($filial['telefone'] ?? ''); ?>,
             email: <?php echo json_encode($filial['email'] ?? ''); ?>,

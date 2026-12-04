@@ -342,14 +342,14 @@ function finalizarPedido($pdo, $tenantId, $filialId) {
         if ($pedido['valor_total'] > 0) {
             $stmt = $pdo->prepare("
                 INSERT INTO movimentacoes_financeiras (
-                    tenant_id, filial_id, tipo, categoria_id, descricao,
-                    valor, data_movimentacao, referencia_id, created_at
-                ) VALUES (?, ?, 'entrada', 1, ?, ?, NOW(), ?, NOW())
+                    tenant_id, filial_id, tipo, categoria_id, conta_id, descricao,
+                    valor, data_movimentacao, created_at
+                ) VALUES (?, ?, 'entrada', 1, 1, ?, ?, NOW(), NOW())
             ");
             $stmt->execute([
                 $tenantId, $filialId,
                 "Pedido #{$pedidoId} finalizado manualmente",
-                $pedido['valor_total'], $pedidoId
+                $pedido['valor_total']
             ]);
         }
         
@@ -442,14 +442,14 @@ function forcarFinalizacao($pdo, $tenantId, $filialId) {
         if ($pedido['valor_total'] > 0) {
             $stmt = $pdo->prepare("
                 INSERT INTO movimentacoes_financeiras (
-                    tenant_id, filial_id, tipo, categoria_id, descricao,
-                    valor, data_movimentacao, referencia_id, created_at
-                ) VALUES (?, ?, 'entrada', 1, ?, ?, NOW(), ?, NOW())
+                    tenant_id, filial_id, tipo, categoria_id, conta_id, descricao,
+                    valor, data_movimentacao, created_at
+                ) VALUES (?, ?, 'entrada', 1, 1, ?, ?, NOW(), NOW())
             ");
             $stmt->execute([
                 $tenantId, $filialId,
                 "Pedido #{$pedidoId} finalizado forçadamente (antigo)",
-                $pedido['valor_total'], $pedidoId
+                $pedido['valor_total']
             ]);
         }
         

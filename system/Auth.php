@@ -509,7 +509,7 @@ class Auth
             error_log("Auth::sendAccessCodeViaWhatsApp - Telefone formatado: $telefoneFormatado");
 
             // Criar mensagem
-            $mensagem = "🔐 *Divino Lanches - Código de Acesso*\n\n";
+            $mensagem = "🔐 *Divino Delivery - Código de Acesso*\n\n";
             $mensagem .= "Seu código de acesso é: *{$codigo}*\n\n";
             $mensagem .= "⏰ Este código expira em 5 minutos.\n";
             $mensagem .= "🚫 Não compartilhe este código com ninguém.\n\n";
@@ -922,9 +922,9 @@ class Auth
     {
         $permissions = [
             'admin' => [
-                'dashboard', 'pedidos', 'delivery', 'produtos', 'estoque', 
+                'dashboard', 'pedidos', 'delivery', 'produtos', 'estoque',
                 'financeiro', 'relatorios', 'clientes', 'configuracoes', 'usuarios',
-                'novo_pedido', 'relatorios_avancados', 'asaas_config', 'gerenciar_faturas', 'gestao_clientes_fiado', 'automacoes_ia', 'logout'
+                'novo_pedido', 'relatorios_avancados', 'asaas_config', 'gerenciar_faturas', 'gestao_clientes_fiado', 'automacoes_ia', 'cardapio_impresso', 'impressoras', 'logout'
             ],
             'cozinha' => [
                 'dashboard', 'pedidos', 'estoque', 'produtos', 'gerenciar_produtos', 'novo_pedido', 'logout'

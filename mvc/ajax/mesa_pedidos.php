@@ -133,6 +133,7 @@ try {
                 
                 $pedido['itens'] = $itens;
             }
+            unset($pedido);
             
             echo json_encode([
                 'success' => true,

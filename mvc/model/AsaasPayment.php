@@ -47,7 +47,7 @@ class AsaasPayment {
             'billingType' => 'PIX', // PIX, BOLETO, CREDIT_CARD
             'value' => $paymentData['valor'],
             'dueDate' => $paymentData['data_vencimento'],
-            'description' => $paymentData['descricao'] ?? 'Assinatura Divino Lanches',
+            'description' => $paymentData['descricao'] ?? 'Assinatura Divino Delivery',
             'externalReference' => 'payment_' . $paymentData['payment_id'],
             'webhook' => $this->webhookUrl
         ];
@@ -64,7 +64,7 @@ class AsaasPayment {
             'billingType' => 'PIX',
             'value' => $subscriptionData['valor'],
             'nextDueDate' => $subscriptionData['next_due_date'] ?? date('Y-m-d', strtotime('+7 days')),
-            'description' => $subscriptionData['descricao'] ?? 'Assinatura Divino Lanches',
+            'description' => $subscriptionData['descricao'] ?? 'Assinatura Divino Delivery',
             'cycle' => $subscriptionData['cycle'] ?? 'MONTHLY',
             'externalReference' => 'subscription_' . $subscriptionData['subscription_id']
         ];

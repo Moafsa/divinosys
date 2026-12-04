@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sem internet</title>
+    <style>
+        body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #f4f5f8; font-family: 'Segoe UI', system-ui, sans-serif; color: #0f1115; padding: 24px; }
+        .box { max-width: 420px; text-align: center; background: #fff; padding: 36px 28px; border-radius: 24px; box-shadow: 0 10px 40px rgba(15,17,21,.1); }
+        .ico { font-size: 3rem; }
+        h1 { font-size: 1.4rem; margin: 10px 0 8px; }
+        p { color: #7a6f66; line-height: 1.5; margin: 0 0 18px; }
+        a, button { display: inline-block; border: 0; border-radius: 14px; padding: 13px 20px; font: inherit; font-weight: 700; background: #d9480f; color: #fff; text-decoration: none; cursor: pointer; margin: 4px; }
+        a.sec { background: #e9ebf0; color: #0f1115; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <div class="ico">📡</div>
+        <h1>Sem conexão com a internet</h1>
+        <p>Esta tela precisa de internet. O <b>Novo Pedido</b> continua funcionando se você já o abriu neste computador: os pedidos ficam guardados e são enviados sozinhos quando a internet voltar.</p>
+        <a href="index.php?view=gerar_pedido">Abrir Novo Pedido</a>
+        <button onclick="location.reload()">Tentar de novo</button>
+    </div>
+    <script>window.addEventListener('online', () => location.reload());</script>
+</body>
+</html>

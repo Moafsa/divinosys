@@ -56,11 +56,15 @@ if ($tenant && $filial) {
 }
 
 // Get categorias
+require_once __DIR__ . '/../../system/CategoriaHelper.php';
+require_once __DIR__ . '/../../system/IngredienteHelper.php';
+\System\CategoriaHelper::garantirColunaOrdem($db);
+\System\CategoriaHelper::garantirColunaOpcionais($db);
 $categorias = [];
 if ($tenant && $filial) {
     try {
         $categorias = $db->fetchAll(
-            "SELECT * FROM categorias WHERE tenant_id = ? AND filial_id = ? ORDER BY nome",
+            "SELECT * FROM categorias WHERE tenant_id = ? AND filial_id = ? ORDER BY ordem IS NULL, ordem, nome",
             [$tenant['id'], $filial['id']]
         );
     } catch (Exception $e) {
@@ -81,13 +85,13 @@ if ($tenant && $filial) {
         if ($filialId === null) {
             // Se não há filial específica, buscar categorias sem filial ou com filial padrão
             $categorias = $db->fetchAll(
-                "SELECT * FROM categorias WHERE tenant_id = ? AND (filial_id IS NULL OR filial_id = (SELECT id FROM filiais WHERE tenant_id = ? LIMIT 1)) ORDER BY nome",
+                "SELECT * FROM categorias WHERE tenant_id = ? AND (filial_id IS NULL OR filial_id = (SELECT id FROM filiais WHERE tenant_id = ? LIMIT 1)) ORDER BY ordem IS NULL, ordem, nome",
                 [$tenantId, $tenantId]
             );
         } else {
             // Se há filial específica, buscar categorias da filial
             $categorias = $db->fetchAll(
-                "SELECT * FROM categorias WHERE tenant_id = ? AND filial_id = ? ORDER BY nome",
+                "SELECT * FROM categorias WHERE tenant_id = ? AND filial_id = ? ORDER BY ordem IS NULL, ordem, nome",
                 [$tenantId, $filialId]
             );
         }
@@ -378,8 +382,8 @@ if ($tenant && $filial) {
                                             <i class="fas fa-image text-muted"></i>
                                         </div>
                                     <?php else: ?>
-                                        <div class="produto-imagem d-flex align-items-center justify-content-center bg-light">
-                                            <i class="fas fa-image text-muted"></i>
+                                        <div class="produto-imagem produto-arte">
+                                            <img src="<?php echo \System\ArteHelper::paraProduto($produto['nome'], $produto['categoria_nome'] ?? ''); ?>" alt="" loading="lazy">
                                         </div>
                                     <?php endif; ?>
                                     
@@ -422,11 +426,17 @@ if ($tenant && $filial) {
                     
                     <!-- Categorias Tab -->
                     <div class="tab-pane fade" id="categorias" role="tabpanel">
+                        <div class="alert alert-light border d-flex align-items-center gap-2 py-2 small mb-3">
+                            <i class="fas fa-up-down-left-right text-primary"></i>
+                            <span>Arraste os cards para escolher a ordem em que as categorias aparecem no cardápio online.</span>
+                            <span id="catOrdemStatus" class="ms-auto fw-semibold"></span>
+                        </div>
                         <div class="categorias-grid">
-                            <div class="row">
+                            <div class="row" id="categoriasLista">
                                 <?php foreach ($categorias as $categoria): ?>
-                                    <div class="col-lg-3 col-md-4 col-sm-6 mb-3">
-                                        <div class="produto-card">
+                                    <div class="col-lg-3 col-md-4 col-sm-6 mb-3" data-categoria-id="<?php echo (int)$categoria['id']; ?>">
+                                        <div class="produto-card cat-arrastavel">
+                                            <span class="cat-grip" title="Arraste para reordenar"><i class="fas fa-grip-vertical"></i></span>
                                             <?php if ($categoria['imagem']): ?>
                                                 <img src="<?php echo htmlspecialchars($categoria['imagem']); ?>" class="produto-imagem" alt="<?php echo htmlspecialchars($categoria['nome']); ?>">
                                             <?php else: ?>
@@ -450,11 +460,21 @@ if ($tenant && $filial) {
                                                 <?php if ($categoria['parent_id']): ?>
                                                     <span class="badge bg-secondary">Subcategoria</span>
                                                 <?php endif; ?>
+                                                <?php
+                                                $opcCfg = \System\CategoriaHelper::opcionaisEfetivos($categoria['opcionais'] ?? null, $categoria['nome']);
+                                                if ($opcCfg['modo'] === 'escolher') { $opcTxt = count($opcCfg['ids']) . ' opcionais'; }
+                                                elseif ($opcCfg['modo'] === 'nenhum') { $opcTxt = 'Sem opcionais'; }
+                                                else { $opcTxt = 'Opcionais: automático'; }
+                                                ?>
+                                                <span class="badge bg-light text-dark border" data-opc-badge="<?php echo (int)$categoria['id']; ?>"><i class="fas fa-sliders me-1"></i><?php echo $opcTxt; ?></span>
                                             </div>
                                             
                                             <div class="d-flex gap-2">
                                                 <button class="btn btn-sm btn-outline-primary flex-fill" onclick="editarCategoria(<?php echo $categoria['id']; ?>)">
                                                     <i class="fas fa-edit"></i>
+                                                </button>
+                                                <button class="btn btn-sm btn-outline-secondary" title="Opcionais / ingredientes da categoria" onclick="abrirOpcionaisCategoria(<?php echo (int)$categoria['id']; ?>)">
+                                                    <i class="fas fa-sliders"></i>
                                                 </button>
                                                 <button class="btn btn-sm btn-outline-danger" onclick="excluirCategoria(<?php echo $categoria['id']; ?>)">
                                                     <i class="fas fa-trash"></i>
@@ -494,6 +514,11 @@ if ($tenant && $filial) {
                                                 <span class="badge <?php echo $ingrediente['ativo'] ? 'bg-success' : 'bg-danger'; ?>">
                                                     <?php echo $ingrediente['ativo'] ? 'Ativo' : 'Inativo'; ?>
                                                 </span>
+                                                <?php if (\System\IngredienteHelper::oferecidoComoAdicional($ingrediente)): ?>
+                                                    <span class="badge bg-info text-dark" title="O cliente pode adicionar no cardápio online">Adicional</span>
+                                                <?php else: ?>
+                                                    <span class="badge bg-secondary" title="Não aparece como adicional no cardápio online">Não é adicional</span>
+                                                <?php endif; ?>
                                             </div>
                                             
                                             <div class="d-flex gap-2">
@@ -788,6 +813,14 @@ if ($tenant && $filial) {
                                 Ingrediente Ativo
                             </label>
                         </div>
+                        
+                        <div class="form-check mt-3">
+                            <input class="form-check-input" type="checkbox" id="ingredienteOferecer" name="oferecer_adicional" checked>
+                            <label class="form-check-label" for="ingredienteOferecer">
+                                Cliente pode adicionar este ingrediente no cardápio online
+                            </label>
+                            <div class="form-text">Desmarque para itens que só existem para controle (estoque, bebidas, etc.).</div>
+                        </div>
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
@@ -800,8 +833,59 @@ if ($tenant && $filial) {
         </div>
     </div>
 
+    <!-- Opcionais da categoria -->
+    <div class="modal fade" id="modalOpcionais" tabindex="-1">
+        <div class="modal-dialog modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="fas fa-sliders me-2"></i>Opcionais: <span id="opcCatNome"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small">Escolha quais ingredientes o cliente pode adicionar nos produtos desta categoria, no cardápio online.</p>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="radio" name="opcModo" id="opcAuto" value="auto">
+                        <label class="form-check-label" for="opcAuto"><strong>Automático</strong>
+                            <div class="small text-muted" id="opcAutoTxt">Oferece os adicionais cadastrados no sistema.</div></label>
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="radio" name="opcModo" id="opcNenhum" value="nenhum">
+                        <label class="form-check-label" for="opcNenhum"><strong>Nenhum opcional</strong>
+                            <div class="small text-muted">Os produtos desta categoria não terão lista de adicionais (ideal para bebidas).</div></label>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="radio" name="opcModo" id="opcEscolher" value="escolher">
+                        <label class="form-check-label" for="opcEscolher"><strong>Escolher quais</strong>
+                            <div class="small text-muted">Só os ingredientes marcados abaixo serão oferecidos.</div></label>
+                    </div>
+                    <div id="opcEscolherBox" style="display: none;">
+                        <input type="search" id="opcBusca" class="form-control form-control-sm mb-2" placeholder="Buscar ingrediente..." autocomplete="off">
+                        <div class="d-flex align-items-center gap-2 mb-2">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="opcMarcarTodos">Marcar visíveis</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="opcLimpar">Limpar</button>
+                            <span class="ms-auto small text-muted" id="opcContagem"></span>
+                        </div>
+                        <div id="opcLista" class="border rounded" style="max-height: 320px; overflow-y: auto;"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <span id="opcStatus" class="me-auto small fw-semibold"></span>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="button" class="btn btn-primary" id="opcSalvar">Salvar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+    <style>
+        .cat-arrastavel { position: relative; cursor: grab; }
+        .cat-arrastavel .cat-grip { position: absolute; top: 8px; left: 8px; z-index: 2; width: 28px; height: 28px; border-radius: 8px; background: rgba(255,255,255,.92); box-shadow: 0 2px 8px rgba(0,0,0,.15); display: flex; align-items: center; justify-content: center; color: #6b7280; font-size: .8rem; pointer-events: none; }
+        #categoriasLista .sortable-ghost { opacity: .35; }
+        #categoriasLista .sortable-chosen .cat-arrastavel { cursor: grabbing; box-shadow: 0 14px 32px rgba(0,0,0,.2); }
+    </style>
     <script>
         function abrirModalProduto() {
             document.getElementById('modalProdutoTitulo').textContent = 'Novo Produto';
@@ -1134,6 +1218,7 @@ if ($tenant && $filial) {
             document.getElementById('formIngrediente').reset();
             document.getElementById('ingredienteId').value = '';
             document.getElementById('ingredientePreco').value = '0.00';
+            document.getElementById('ingredienteOferecer').checked = true;
             new bootstrap.Modal(document.getElementById('modalIngrediente')).show();
         }
 
@@ -1144,9 +1229,10 @@ if ($tenant && $filial) {
             const descricao = document.getElementById('ingredienteDescricao').value;
             const precoAdicional = document.getElementById('ingredientePreco').value;
             const ativo = document.getElementById('ingredienteAtivo').checked ? 1 : 0;
+            const oferecerAdicional = document.getElementById('ingredienteOferecer').checked ? 1 : 0;
             
             console.log('Dados coletados:', {
-                ingredienteId, nome, descricao, precoAdicional, ativo
+                ingredienteId, nome, descricao, precoAdicional, ativo, oferecerAdicional
             });
             
             // Criar FormData manualmente
@@ -1157,6 +1243,7 @@ if ($tenant && $filial) {
             formData.append('descricao', descricao);
             formData.append('preco_adicional', precoAdicional);
             formData.append('ativo', ativo);
+            formData.append('oferecer_adicional', oferecerAdicional);
             
             console.log('Enviando dados do ingrediente:', formData);
             
@@ -1264,6 +1351,7 @@ if ($tenant && $filial) {
                     document.getElementById('ingredienteDescricao').value = data.ingrediente.descricao || '';
                     document.getElementById('ingredientePreco').value = data.ingrediente.preco_adicional || '0.00';
                     document.getElementById('ingredienteAtivo').checked = data.ingrediente.ativo;
+                    document.getElementById('ingredienteOferecer').checked = !!data.ingrediente.oferecer_adicional_efetivo;
                     
                     // Abrir modal
                     document.getElementById('modalIngredienteTitulo').textContent = 'Editar Ingrediente';
@@ -1510,6 +1598,117 @@ if ($tenant && $filial) {
     
     <!-- Sidebar JavaScript -->
     <script src="assets/js/sidebar.js"></script>
+    <script>
+        (function () {
+            const $ = (id) => document.getElementById(id);
+            const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+            const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            let atual = null; // { id, ings, sel:Set }
+
+            function modo() { return document.querySelector('input[name="opcModo"]:checked').value; }
+            function desenhar() {
+                const q = norm($('opcBusca').value.trim());
+                const visiveis = atual.ings.filter(i => !q || norm(i.nome).includes(q));
+                $('opcLista').innerHTML = visiveis.length ? visiveis.map(i => {
+                    const preco = parseFloat(i.preco_adicional || 0);
+                    return '<label class="d-flex align-items-center gap-2 px-3 py-2 border-bottom" style="cursor:pointer;margin:0">'
+                        + '<input type="checkbox" class="form-check-input mt-0" data-id="' + i.id + '"' + (atual.sel.has(Number(i.id)) ? ' checked' : '') + '>'
+                        + '<span class="flex-fill">' + esc(i.nome) + '</span>'
+                        + (preco > 0 ? '<small class="text-muted">+ R$ ' + preco.toFixed(2).replace('.', ',') + '</small>' : '') + '</label>';
+                }).join('') : '<div class="p-3 text-center text-muted small">Nenhum ingrediente encontrado.</div>';
+                $('opcContagem').textContent = atual.sel.size + ' marcado' + (atual.sel.size === 1 ? '' : 's');
+            }
+            function aoMudarModo() { $('opcEscolherBox').style.display = modo() === 'escolher' ? 'block' : 'none'; }
+
+            window.abrirOpcionaisCategoria = async function (id) {
+                $('opcStatus').textContent = '';
+                try {
+                    const fd = new FormData(); fd.append('action', 'buscar_opcionais_categoria'); fd.append('id', id);
+                    const r = await fetch('mvc/ajax/produtos_fix.php', { method: 'POST', body: fd });
+                    const j = await r.json();
+                    if (!j.success) throw new Error(j.message);
+                    atual = { id: id, ings: j.ingredientes || [], sel: new Set((j.ids || []).map(Number)) };
+                    $('opcCatNome').textContent = j.categoria.nome;
+                    $('opcAutoTxt').textContent = j.padrao_bebida
+                        ? 'Categoria de bebida: por padrão não oferece nenhum opcional.'
+                        : 'Oferece os adicionais cadastrados no sistema.';
+                    document.querySelector('input[name="opcModo"][value="' + j.modo + '"]').checked = true;
+                    $('opcBusca').value = '';
+                    aoMudarModo(); desenhar();
+                    new bootstrap.Modal($('modalOpcionais')).show();
+                } catch (e) { alert('Não foi possível carregar: ' + e.message); }
+            };
+
+            document.addEventListener('DOMContentLoaded', function () {
+                document.querySelectorAll('input[name="opcModo"]').forEach(r => r.addEventListener('change', aoMudarModo));
+                $('opcBusca').addEventListener('input', desenhar);
+                $('opcLista').addEventListener('change', function (e) {
+                    if (!e.target.matches('input[type=checkbox]')) return;
+                    const id = Number(e.target.dataset.id);
+                    if (e.target.checked) atual.sel.add(id); else atual.sel.delete(id);
+                    $('opcContagem').textContent = atual.sel.size + ' marcado' + (atual.sel.size === 1 ? '' : 's');
+                });
+                $('opcMarcarTodos').addEventListener('click', function () {
+                    const q = norm($('opcBusca').value.trim());
+                    atual.ings.filter(i => !q || norm(i.nome).includes(q)).forEach(i => atual.sel.add(Number(i.id)));
+                    desenhar();
+                });
+                $('opcLimpar').addEventListener('click', function () { atual.sel.clear(); desenhar(); });
+                $('opcSalvar').addEventListener('click', async function () {
+                    const m = modo();
+                    if (m === 'escolher' && atual.sel.size === 0) { $('opcStatus').className = 'me-auto small fw-semibold text-danger'; $('opcStatus').textContent = 'Marque ao menos um ingrediente (ou escolha "Nenhum opcional").'; return; }
+                    $('opcStatus').className = 'me-auto small fw-semibold text-muted'; $('opcStatus').textContent = 'Salvando...';
+                    try {
+                        const fd = new FormData();
+                        fd.append('action', 'salvar_opcionais_categoria'); fd.append('id', atual.id); fd.append('modo', m);
+                        fd.append('ids', JSON.stringify(Array.from(atual.sel)));
+                        const r = await fetch('mvc/ajax/produtos_fix.php', { method: 'POST', body: fd });
+                        const j = await r.json();
+                        if (!j.success) throw new Error(j.message);
+                        const badge = document.querySelector('[data-opc-badge="' + atual.id + '"]');
+                        if (badge) badge.innerHTML = '<i class="fas fa-sliders me-1"></i>' + (j.modo === 'escolher' ? j.total + ' opcionais' : (j.modo === 'nenhum' ? 'Sem opcionais' : 'Opcionais: automático'));
+                        bootstrap.Modal.getInstance($('modalOpcionais')).hide();
+                    } catch (e) { $('opcStatus').className = 'me-auto small fw-semibold text-danger'; $('opcStatus').textContent = 'Erro: ' + e.message; }
+                });
+            });
+        })();
+    </script>
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const lista = document.getElementById('categoriasLista');
+            const status = document.getElementById('catOrdemStatus');
+            if (!lista || typeof Sortable === 'undefined') return;
+            Sortable.create(lista, {
+                animation: 160,
+                draggable: '[data-categoria-id]',
+                filter: '.btn, button, a',
+                preventOnFilter: false,
+                delay: 150,
+                delayOnTouchOnly: true,
+                ghostClass: 'sortable-ghost',
+                chosenClass: 'sortable-chosen',
+                onEnd: async function () {
+                    const ids = Array.from(lista.querySelectorAll('[data-categoria-id]')).map(el => el.dataset.categoriaId);
+                    status.className = 'ms-auto fw-semibold text-muted';
+                    status.textContent = 'Salvando...';
+                    try {
+                        const fd = new FormData();
+                        fd.append('action', 'reordenar_categorias');
+                        fd.append('ordem', JSON.stringify(ids));
+                        const r = await fetch('mvc/ajax/produtos_fix.php', { method: 'POST', body: fd });
+                        const j = await r.json();
+                        if (!j.success) throw new Error(j.message || 'Falha ao salvar');
+                        status.className = 'ms-auto fw-semibold text-success';
+                        status.textContent = 'Ordem salva';
+                        setTimeout(function () { status.textContent = ''; }, 2500);
+                    } catch (e) {
+                        status.className = 'ms-auto fw-semibold text-danger';
+                        status.textContent = 'Não foi possível salvar: ' + e.message;
+                    }
+                }
+            });
+        });
+    </script>
     
     <!-- Mobile Menu Component -->
     <?php include __DIR__ . '/components/mobile_menu.php'; ?>

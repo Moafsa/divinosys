@@ -33,9 +33,11 @@ try {
     
     if ($action === 'vincular') {
         $comandaId = trim($_POST['comanda_id'] ?? '');
-        $clienteNome = trim($_POST['cliente_nome'] ?? '');
-        $clienteTelefone = trim($_POST['cliente_telefone'] ?? '');
-        $clienteCpf = trim($_POST['cliente_cpf'] ?? '');
+        // Nome é opcional: grava NULL (não '') para a comanda poder sumir da tela
+        // quando ficar livre novamente, igual às comandas nunca vinculadas.
+        $clienteNome = trim($_POST['cliente_nome'] ?? '') ?: null;
+        $clienteTelefone = trim($_POST['cliente_telefone'] ?? '') ?: null;
+        $clienteCpf = trim($_POST['cliente_cpf'] ?? '') ?: null;
         
         if (empty($comandaId)) {
             throw new \Exception('Número da comanda é obrigatório');

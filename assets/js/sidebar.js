@@ -85,36 +85,12 @@ window.addEventListener('resize', function() {
 document.addEventListener('DOMContentLoaded', function() {
     initializeSidebar();
     
-    // Ensure mobile button is centered in header
+    // Botão do menu: só aparece no celular (o estilo vem de assets/css/sidebar.css)
     function positionMobileButton() {
         const button = document.getElementById('sidebarToggle');
-        if (button && window.innerWidth <= 768) {
-            button.style.cssText = `
-                display: flex !important;
-                visibility: visible !important;
-                opacity: 1 !important;
-                position: fixed !important;
-                top: 20px !important;
-                left: 50% !important;
-                transform: translateX(-50%) !important;
-                z-index: 1051 !important;
-                background: #6f42c1 !important;
-                color: white !important;
-                border: none !important;
-                border-radius: 50% !important;
-                width: 40px !important;
-                height: 40px !important;
-                align-items: center !important;
-                justify-content: center !important;
-                box-shadow: 0 2px 10px rgba(0,0,0,0.2) !important;
-                cursor: pointer !important;
-                font-size: 16px !important;
-                margin: 0 !important;
-                padding: 0 !important;
-            `;
-        } else if (button && window.innerWidth > 768) {
-            button.style.display = 'none';
-        }
+        if (!button) return;
+        button.style.cssText = '';
+        button.style.display = window.innerWidth <= 768 ? 'flex' : 'none';
     }
     
     // Position button on load and resize

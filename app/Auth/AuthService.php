@@ -25,35 +25,35 @@ class AuthService
     public function login($login, $password, $subdomain = null)
     {
         try {
-            // Temporary: always allow login for testing
-            if ($login === 'admin' && $password === 'password') {
-                // Get tenant and user data
-                $tenant = $this->identifyTenant($subdomain);
-                if (!$tenant) {
-                    $tenant = $this->db->fetch("SELECT * FROM tenants WHERE status = 'ativo' ORDER BY id LIMIT 1");
-                }
-                
-                $user = $this->findUser($login, $tenant['id']);
-                if (!$user) {
-                    // Create a temporary user
-                    $user = [
-                        'id' => 1,
-                        'login' => 'admin',
-                        'nome' => 'Administrador',
-                        'nivel' => 'admin',
-                        'tenant_id' => $tenant['id'],
-                        'filial_id' => null
-                    ];
-                }
-
-                // Set session data
-                $this->session->setUser($user);
-                $this->session->setTenant($tenant);
-
-                return ['success' => true, 'message' => 'Login realizado com sucesso!'];
+            $tenant = $this->identifyTenant($subdomain);
+            if (!$tenant) {
+                return ['success' => false, 'message' => 'Tenant não encontrado.'];
             }
 
-            return ['success' => false, 'message' => 'Usuário ou senha incorretos.'];
+            $user = $this->findUser($login, $tenant['id']);
+            if (!$user) {
+                return ['success' => false, 'message' => 'Usuário ou senha incorretos.'];
+            }
+
+            if (!$this->verifyPassword($password, $user['senha'])) {
+                return ['success' => false, 'message' => 'Usuário ou senha incorretos.'];
+            }
+
+            $this->session->setUser($user);
+            $this->session->setTenant($tenant);
+
+            // Carrega filial se o usuário tiver filial associada
+            if (!empty($user['filial_id'])) {
+                $filial = $this->db->fetch(
+                    "SELECT * FROM filiais WHERE id = ? AND tenant_id = ?",
+                    [$user['filial_id'], $tenant['id']]
+                );
+                if ($filial) {
+                    $this->session->setFilial($filial);
+                }
+            }
+
+            return ['success' => true, 'message' => 'Login realizado com sucesso!', 'user' => $user];
 
         } catch (\Exception $e) {
             error_log('Login error: ' . $e->getMessage());

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Assinatura Expirada - Divino Lanches</title>
+    <title>Assinatura Expirada - Divino Delivery</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
@@ -111,7 +111,7 @@
         
         <p class="expired-message">
             Sua assinatura expirou e o acesso ao sistema foi suspenso. 
-            Para continuar usando o Divino Lanches, renove sua assinatura.
+            Para continuar usando o Divino Delivery, renove sua assinatura.
         </p>
         
         <div class="features-list">
@@ -126,7 +126,7 @@
         </div>
         
         <div class="d-flex flex-column flex-md-row justify-content-center">
-            <a href="index.php?view=planos" class="btn-renew">
+            <a href="index.php?view=gerenciar_faturas" class="btn-renew">
                 <i class="fas fa-credit-card"></i> Renovar Assinatura
             </a>
             <a href="index.php?view=login" class="btn-secondary">

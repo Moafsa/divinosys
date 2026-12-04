@@ -179,7 +179,7 @@ body {
             <?php endif; ?>
             
             <button type="button" class="btn btn-sm btn-outline-secondary btn-expand" onclick="toggleAlertDetails()">
-                <i class="fas fa-chevron-down" id="expandIcon"></i>
+                <i class="fas fa-chevron-down" id="expandIcon" data-fa-keep></i>
             </button>
             
             <?php if (!$alert['blocked']): ?>

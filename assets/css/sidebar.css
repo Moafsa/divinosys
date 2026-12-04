@@ -1,272 +1,214 @@
-/* Sidebar Recolhível - CSS Compartilhado */
+/* Menu lateral — trilho de ícones que se abre ao passar o mouse (sem empurrar a tela).
+   A cor da marca vem de --ds-brand (system/Tema.php). */
 :root {
-    --sidebar-width: 250px;
-    --sidebar-collapsed-width: 70px;
-    --primary-color: #6f42c1;
+    --rail: 84px;
+    --sidebar-width: 272px;
+    --sidebar-collapsed-width: var(--rail);
+    --primary-color: var(--ds-brand);
 }
 
 .sidebar {
-    background: linear-gradient(135deg, var(--primary-color), #6c757d);
-    min-height: 100vh;
-    box-shadow: 2px 0 10px rgba(0,0,0,0.1);
-    transition: all 0.3s ease;
     position: fixed;
-    top: 0;
-    left: 0;
+    top: 0; left: 0; bottom: 0;
     z-index: 1000;
     width: var(--sidebar-width);
-}
-
-.sidebar.collapsed {
-    width: var(--sidebar-collapsed-width) !important;
-}
-
-.sidebar.collapsed .nav-link span {
-    display: none;
-}
-
-.sidebar.collapsed .nav-link {
-    text-align: center;
-    padding: 0.75rem 0.5rem;
-}
-
-.sidebar.collapsed .nav-link i {
-    margin-right: 0;
-}
-
-.sidebar.collapsed .sidebar-brand {
-    text-align: center;
-}
-
-.sidebar.collapsed .sidebar-brand h4 {
-    display: none;
-}
-
-.sidebar.collapsed .sidebar-brand .brand-icon {
-    display: block !important;
-    font-size: 1.5rem;
-}
-
-.sidebar-brand .brand-icon {
-    display: none;
-}
-
-.main-content {
-    margin-left: var(--sidebar-width);
-    transition: all 0.3s ease;
-    min-height: 100vh;
+    background: #fff;
+    border-right: 1px solid #ece5dc;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+    transition: width .22s cubic-bezier(.4, 0, .2, 1), box-shadow .22s ease, transform .25s ease;
 }
+.sidebar.collapsed { width: var(--rail) !important; }
+/* ao passar o mouse (ou navegar pelo teclado) o menu abre por cima do conteúdo */
+.sidebar.collapsed:hover,
+.sidebar.collapsed:focus-within { width: var(--sidebar-width) !important; box-shadow: 18px 0 50px rgba(16, 24, 40, .14); }
 
-.main-content.expanded {
-    margin-left: var(--sidebar-collapsed-width);
+.sidebar .sidebar-content {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+    padding: 16px 12px 12px;
+    overflow-y: auto; overflow-x: hidden;
+    scrollbar-width: none;
 }
+.sidebar .sidebar-content::-webkit-scrollbar { display: none; }
 
-.main-content.centered {
-    align-items: center;
-    justify-content: center;
+/* ---------- marca ---------- */
+.sidebar-brand { display: flex; align-items: center; gap: 12px; padding: 2px 6px 16px; text-decoration: none; color: inherit; flex: 0 0 auto; }
+.sidebar-brand .brand-icon {
+    display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+    width: 48px; height: 48px; border-radius: 16px; font-size: 1.2rem; color: #fff;
+    background: linear-gradient(145deg, var(--ds-brand, #d9480f), var(--ds-brand-600, #b93a0b));
+    box-shadow: 0 8px 18px rgba(var(--ds-brand-rgb, 217, 72, 15), .32);
 }
+.sidebar-brand .brand-text { min-width: 0; display: flex; flex-direction: column; line-height: 1.15; }
+.sidebar-brand .brand-text b { font-family: 'Fraunces', Georgia, serif; font-size: 1.05rem; color: #1c1612; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-brand .brand-text small { color: #9a8d80; font-size: .72rem; font-weight: 600; margin-top: 2px; white-space: nowrap; }
 
-.sidebar-toggle {
-    position: fixed;
-    top: 20px;
-    left: 20px;
-    z-index: 1001;
-    background: var(--primary-color);
-    color: white;
-    border: none;
-    border-radius: 50%;
-    width: 40px;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 2px 10px rgba(0,0,0,0.2);
-    transition: all 0.3s ease;
-    cursor: pointer;
-}
-
-
-.sidebar-toggle:hover {
-    background: #5a32a3;
-    transform: scale(1.1);
-}
-
+/* ---------- itens ---------- */
+.sidebar .nav { gap: 2px; flex-wrap: nowrap; }
 .sidebar .nav-link {
-    color: rgba(255,255,255,0.8);
-    padding: 0.75rem 1rem;
-    border-radius: 0.5rem;
-    margin: 0.25rem 0;
-    transition: all 0.3s ease;
-    display: flex;
-    align-items: center;
-}
-
-.sidebar .nav-link:hover,
-.sidebar .nav-link.active {
-    color: white;
-    background-color: rgba(255,255,255,0.1);
-    transform: translateX(5px);
-}
-
-.sidebar .nav-link i {
-    width: 20px;
-    margin-right: 0.5rem;
-    flex-shrink: 0;
-}
-
-.sidebar .nav-link span {
-    white-space: nowrap;
-}
-
-/* Tooltips para sidebar recolhida */
-.sidebar.collapsed .nav-link {
     position: relative;
+    display: flex; align-items: center; gap: 14px;
+    margin: 0; padding: 0 14px; height: 44px;
+    border-radius: 14px;
+    color: #8f8173; font-weight: 600; font-size: .92rem; white-space: nowrap;
+    transition: background .16s ease, color .16s ease;
 }
+.sidebar .nav-link i { flex: 0 0 22px; width: 22px; margin: 0; text-align: center; font-size: 1.08rem; }
+.sidebar .nav-link:hover { background: #f4eee6; color: var(--ds-brand, #d9480f); transform: none; }
+.sidebar .nav-link.active { background: var(--ds-brand-50, #fff1e6); color: var(--ds-brand-700, #8f2c08); transform: none; }
+.sidebar .nav-link.active::before {
+    content: ''; position: absolute; left: -12px; top: 10px; bottom: 10px; width: 4px;
+    border-radius: 0 4px 4px 0; background: var(--ds-brand, #d9480f);
+}
+.sidebar .nav-link:focus-visible { outline: 3px solid rgba(var(--ds-brand-rgb, 217, 72, 15), .35); outline-offset: 1px; }
 
-.sidebar.collapsed .nav-link::after {
-    content: attr(data-tooltip);
-    position: absolute;
-    left: 100%;
-    top: 50%;
-    transform: translateY(-50%);
-    background: #333;
-    color: white;
-    padding: 8px 12px;
-    border-radius: 4px;
-    font-size: 14px;
-    white-space: nowrap;
-    opacity: 0;
-    visibility: hidden;
-    transition: all 0.3s ease;
-    z-index: 1000;
-    margin-left: 10px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+/* botão principal: Novo pedido */
+.sidebar .nav-link.nav-cta {
+    height: 48px; margin: 0 0 6px; color: #fff; font-weight: 700;
+    background: linear-gradient(135deg, var(--ds-brand, #d9480f), var(--ds-brand-600, #b93a0b));
+    box-shadow: 0 10px 22px rgba(var(--ds-brand-rgb, 217, 72, 15), .30);
 }
+.sidebar .nav-link.nav-cta:hover { color: #fff; background: linear-gradient(135deg, var(--ds-brand-600, #b93a0b), var(--ds-brand-700, #8f2c08)); transform: translateY(-1px); }
+.sidebar .nav-link.nav-cta.active { color: #fff; background: linear-gradient(135deg, var(--ds-brand-600, #b93a0b), var(--ds-brand-700, #8f2c08)); }
+.sidebar .nav-link.nav-cta.active::before { display: none; }
 
-.sidebar.collapsed .nav-link::before {
-    content: '';
-    position: absolute;
-    left: 100%;
-    top: 50%;
-    transform: translateY(-50%);
-    border: 5px solid transparent;
-    border-right-color: #333;
-    opacity: 0;
-    visibility: hidden;
-    transition: all 0.3s ease;
-    z-index: 1000;
-    margin-left: 5px;
+/* bolinha de pedidos pendentes */
+.nav-badge {
+    margin-left: auto; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #f59e0b; color: #fff; font-size: .72rem; font-weight: 800;
+    animation: nav-pulso 2s ease-in-out infinite;
 }
+@keyframes nav-pulso { 0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, .45); } 50% { box-shadow: 0 0 0 6px rgba(245, 158, 11, 0); } }
 
-.sidebar.collapsed .nav-link:hover::after,
-.sidebar.collapsed .nav-link:hover::before {
-    opacity: 1;
-    visibility: visible;
-}
+/* grupos */
+.nav-group { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.nav-group-title { margin: 0; padding: 6px 14px 4px; font-size: .66rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #a79a8d; white-space: nowrap; }
 
-@media (max-width: 768px) {
-    .sidebar {
-        width: var(--sidebar-width);
-        transform: translateX(-100%);
-        z-index: 1050;
-    }
-    
-    .sidebar.show {
-        transform: translateX(0);
-        box-shadow: 2px 0 20px rgba(0,0,0,0.3);
-    }
-    
-    .main-content {
-        margin-left: 0;
-        width: 100%;
-    }
-    
-    .sidebar-toggle {
-        display: flex !important;
-        visibility: visible !important;
-        opacity: 1 !important;
-        position: fixed !important;
-        top: 20px !important;
-        left: 50% !important;
-        transform: translateX(-50%) !important;
-        z-index: 1051 !important;
-        background: #6f42c1 !important;
-        color: white !important;
-        border: none !important;
-        border-radius: 50% !important;
-        width: 40px !important;
-        height: 40px !important;
-        align-items: center !important;
-        justify-content: center !important;
-        box-shadow: 0 2px 10px rgba(0,0,0,0.2) !important;
-        cursor: pointer !important;
-        font-size: 16px !important;
-        margin: 0 !important;
-        padding: 0 !important;
-    }
-    
-    /* Overlay para mobile */
-    .sidebar-overlay {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100vw;
-        height: 100vh;
-        background: rgba(0,0,0,0.5);
-        z-index: 1049;
-        opacity: 0;
-        visibility: hidden;
-        transition: all 0.3s ease;
-    }
-    
-    .sidebar-overlay.show {
-        opacity: 1;
-        visibility: visible;
-    }
+/* rodapé: conta e sair */
+.sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid #ece5dc; display: flex; flex-direction: column; gap: 2px; flex: 0 0 auto; }
+.foot-user, .foot-out {
+    position: relative; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 8px;
+    border-radius: 14px; color: #5a4e44; text-decoration: none; font-weight: 600; font-size: .9rem; white-space: nowrap;
+    transition: background .16s ease, color .16s ease;
 }
+.foot-user:hover { background: #f4eee6; color: #1c1612; }
+.foot-out { height: 42px; padding: 0 14px; color: #8f8173; }
+.foot-out i { flex: 0 0 22px; width: 22px; text-align: center; }
+.foot-out:hover { background: #fef2f2; color: #dc2626; }
+.foot-avatar { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; color: #fff; background: linear-gradient(145deg, #f59e0b, #ea580c); }
+.foot-name { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.foot-name b { font-size: .86rem; overflow: hidden; text-overflow: ellipsis; color: #1c1612; }
+.foot-name small { font-size: .7rem; color: #9a8d80; font-weight: 600; }
 
 @media (min-width: 769px) {
-    .sidebar-toggle {
-        display: none;
-    }
+    /* ---------- trilho recolhido (padrão no computador, sem mouse em cima) ---------- */
+    .sidebar.collapsed:not(:hover):not(:focus-within) .brand-text,
+    .sidebar.collapsed:not(:hover):not(:focus-within) .nav-link span,
+    .sidebar.collapsed:not(:hover):not(:focus-within) .foot-name,
+    .sidebar.collapsed:not(:hover):not(:focus-within) .foot-out span { display: none; }
+    .sidebar.collapsed:not(:hover):not(:focus-within) .sidebar-brand { justify-content: center; padding-left: 0; padding-right: 0; }
+    .sidebar.collapsed:not(:hover):not(:focus-within) .nav-link,
+    .sidebar.collapsed:not(:hover):not(:focus-within) .foot-user,
+    .sidebar.collapsed:not(:hover):not(:focus-within) .foot-out { justify-content: center; padding: 0; width: 100%; }
+    .sidebar.collapsed:not(:hover):not(:focus-within) .nav-badge { position: absolute; top: 4px; right: 12px; min-width: 18px; height: 18px; font-size: .62rem; padding: 0 4px; margin: 0; }
+    /* títulos dos grupos viram uma linha fina */
+    .sidebar.collapsed:not(:hover):not(:focus-within) .nav-group { margin-top: 8px; padding-top: 8px; border-top: 1px solid #ece5dc; }
+    .sidebar.collapsed:not(:hover):not(:focus-within) .nav-group-title { display: none; }
 }
 
-/* Estilos para conteúdo centralizado */
-.content-wrapper {
-    flex: 1;
-    padding: 2rem;
-    max-width: 1200px;
-    width: 100%;
-    margin: 0 auto;
+/* ---------- botão que abre o menu (celular) ---------- */
+.sidebar-toggle {
+    position: fixed; top: 14px; left: 14px; z-index: 1051;
+    width: 44px; height: 44px; border: 0; border-radius: 14px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--ds-brand, #d9480f); color: #fff;
+    box-shadow: 0 8px 18px rgba(var(--ds-brand-rgb, 217, 72, 15), .35);
 }
 
-/* Regra de emergência para garantir visibilidade do botão mobile */
+/* ---------- conteúdo ---------- */
+.main-content { margin-left: var(--sidebar-width); transition: margin-left .22s ease; min-height: 100vh; display: flex; flex-direction: column; }
+.main-content.expanded { margin-left: var(--rail); }
+.row > .main-content { width: calc(100% - var(--sidebar-width)); max-width: none; }
+.row > .main-content.expanded { width: calc(100% - var(--rail)); }
+.main-content.centered { align-items: center; justify-content: center; }
+.content-wrapper { flex: 1; padding: 1.75rem 2rem; max-width: 1440px; width: 100%; margin: 0 auto; }
+.main-content.expanded .content-wrapper { max-width: 1560px; }
+
+@media (min-width: 769px) {
+    .sidebar-toggle { display: none; }
+    /* no computador o menu é sempre o trilho: o conteúdo acompanha, mesmo nas telas sem a classe "expanded" */
+    .main-content, .main-content.expanded { margin-left: var(--rail); }
+    .row > .main-content, .row > .main-content.expanded { width: calc(100% - var(--rail)); }
+}
+
+/* telas baixas: aperta um pouco para caber tudo sem rolar */
+@media (min-width: 769px) and (max-height: 820px) {
+    .sidebar .sidebar-content { padding-top: 10px; }
+    .sidebar-brand { padding-bottom: 8px; }
+    .sidebar-brand .brand-icon { width: 42px; height: 42px; border-radius: 14px; }
+    .sidebar .nav-link { height: 38px; border-radius: 12px; }
+    .sidebar .nav-link.nav-cta { height: 42px; }
+    .nav-group { margin-top: 6px; }
+    .foot-user { height: 42px; }
+    .foot-out { height: 36px; }
+}
+
+/* ---------- celular: gaveta com nomes ---------- */
 @media (max-width: 768px) {
-    #sidebarToggle,
-    .sidebar-toggle {
-        display: flex !important;
-        visibility: visible !important;
-        opacity: 1 !important;
-        position: fixed !important;
-        top: 20px !important;
-        left: 20px !important;
-        z-index: 1051 !important;
-        background: #6f42c1 !important;
-        color: white !important;
-        border: none !important;
-        border-radius: 50% !important;
-        width: 40px !important;
-        height: 40px !important;
-        align-items: center !important;
-        justify-content: center !important;
-        box-shadow: 0 2px 10px rgba(0,0,0,0.2) !important;
-        cursor: pointer !important;
+    .sidebar, .sidebar.collapsed, .sidebar.collapsed:hover { width: var(--sidebar-width) !important; transform: translateX(-100%); z-index: 1050; box-shadow: none; }
+    .sidebar.show, .sidebar.collapsed.show { transform: translateX(0); box-shadow: 12px 0 40px rgba(16, 24, 40, .22); }
+    .main-content, .main-content.expanded { margin-left: 0; width: 100% !important; }
+    .content-wrapper { padding: 1rem; padding-top: 4.4rem; }
+    .sidebar-toggle { display: flex !important; visibility: visible !important; opacity: 1 !important; }
+    .sidebar-overlay {
+        position: fixed; inset: 0; background: rgba(16, 24, 40, .45); backdrop-filter: blur(2px);
+        z-index: 1049; opacity: 0; visibility: hidden; transition: all .25s ease;
     }
+    .sidebar-overlay.show { opacity: 1; visibility: visible; }
 }
 
+/* a tela de pedido no celular tem o próprio botão de menu no cabeçalho */
+body.mp-ativo .sidebar-toggle { display: none !important; }
+/* com a gaveta aberta, o botão de abrir some */
+body:has(.sidebar.show) .sidebar-toggle { opacity: 0 !important; pointer-events: none; }
 
-.main-content.expanded .content-wrapper {
-    max-width: 1400px;
+@media (prefers-reduced-motion: reduce) { .nav-badge { animation: none; } .sidebar, .main-content { transition: none; } }
+
+/* ============================================================
+   Tema premium: trilho escuro (espresso) com detalhes em brasa e dourado
+   ============================================================ */
+.sidebar { background: linear-gradient(180deg, #1c1612 0%, #14100d 100%); border-right: 1px solid #2a2019; }
+.sidebar.collapsed:hover, .sidebar.collapsed:focus-within { box-shadow: 22px 0 60px rgba(20, 12, 6, .38); }
+.sidebar-brand .brand-icon { background: linear-gradient(145deg, var(--ds-brand-hi), var(--ds-brand-600)); box-shadow: 0 10px 22px rgba(var(--ds-brand-rgb), .45), inset 0 1px 0 rgba(255,255,255,.3); }
+.sidebar-brand .brand-text b { color: #fbf4ea; }
+.sidebar-brand .brand-text small { color: #8f8173; letter-spacing: .02em; }
+.sidebar .nav-link { color: #b9ab9b; }
+.sidebar .nav-link i { font-size: 1.4rem; flex-basis: 24px; width: 24px; }
+.sidebar .nav-link:hover { background: rgba(255, 255, 255, .06); color: #fff; }
+.sidebar .nav-link.active { background: rgba(var(--ds-brand-rgb), .16); color: var(--ds-brand-hi); }
+.sidebar .nav-link.active::before { background: linear-gradient(180deg, #ffb347, var(--ds-brand-hi)); }
+.sidebar .nav-link.nav-cta, .sidebar .nav-link.nav-cta.active {
+    color: #fff; background: linear-gradient(135deg, var(--ds-brand-hi), var(--ds-brand-600));
+    box-shadow: 0 12px 26px rgba(var(--ds-brand-rgb), .4), inset 0 1px 0 rgba(255,255,255,.28);
 }
+.sidebar .nav-link.nav-cta:hover { background: linear-gradient(135deg, var(--ds-brand-hi), var(--ds-brand)); color: #fff; }
+.nav-group-title { color: #6f6256; }
+.sidebar-foot { border-top-color: rgba(255, 255, 255, .08); }
+.foot-user, .foot-out { color: #b9ab9b; }
+.foot-user:hover { background: rgba(255, 255, 255, .06); color: #fff; }
+.foot-out:hover { background: rgba(239, 68, 68, .14); color: #ff8a8a; }
+.foot-name b { color: #fbf4ea; }
+.foot-name small { color: #8f8173; }
+.foot-avatar { background: linear-gradient(145deg, #ffcf70, #e0a030); color: #3a2a10; }
+@media (min-width: 769px) {
+    .sidebar.collapsed:not(:hover):not(:focus-within) .nav-group { border-top-color: rgba(255, 255, 255, .08); }
+}
+.nav-badge { background: #ffb347; color: #3a2a10; }
+
+/* logo do estabelecimento no lugar do ícone */
+.sidebar-brand .brand-icon { position: relative; overflow: hidden; }
+.sidebar-brand .brand-icon.tem-logo { background: #fff; box-shadow: 0 10px 22px rgba(0, 0, 0, .35), 0 0 0 2px rgba(255, 255, 255, .14); }
+.sidebar-brand .brand-icon img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #fff; }

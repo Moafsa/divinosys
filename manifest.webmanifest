@@ -1,0 +1,21 @@
+{
+  "id": "/?app=divino-sys",
+  "name": "Divino Delivery",
+  "short_name": "Divino Delivery",
+  "description": "Gestão do restaurante: pedidos, cardápio e impressão.",
+  "lang": "pt-BR",
+  "start_url": "index.php?view=dashboard",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#faf7f2",
+  "theme_color": "#d9480f",
+  "icons": [
+    { "src": "assets/img/pwa/icon-app-any-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/img/pwa/icon-app-any-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/img/pwa/icon-app-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Novo Pedido", "short_name": "Novo Pedido", "url": "index.php?view=gerar_pedido" },
+    { "name": "Pedidos", "short_name": "Pedidos", "url": "index.php?view=pedidos" }
+  ]
+}

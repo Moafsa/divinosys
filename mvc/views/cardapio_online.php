@@ -1,7 +1,7 @@
 <?php
-// Enable error reporting for debugging
+// Página pública: erros vão para o log, nunca para a tela do cliente
 error_reporting(E_ALL);
-ini_set('display_errors', 1);
+ini_set('display_errors', 0);
 
 $config = null;
 $db = null;
@@ -17,6 +17,7 @@ try {
     $modoOperacaoLocal = isset($_GET['comanda']) ? 'comanda' : (isset($_GET['mesa']) ? 'mesa' : null);
 
     if (!$filialId || !$tenantId) {
+        http_response_code(404);
         die('Parâmetros inválidos. Acesso: ?view=cardapio_online&tenant=ID&filial=ID');
     }
 
@@ -30,6 +31,7 @@ try {
     );
 
     if (!$filial) {
+        http_response_code(404);
         die('Cardápio online não disponível para esta filial.');
     }
 } catch (\Exception $e) {
@@ -260,8 +262,13 @@ foreach ($produtos as $produto) {
 }
 
 // Sort categories in descending order (Z to A)
-krsort($produtosPorCategoria);
-krsort($categoriasInfo);
+require_once __DIR__ . '/../../system/CategoriaHelper.php';
+$ordemCategorias = \System\CategoriaHelper::ordenarNomes(
+    array_keys($produtosPorCategoria),
+    \System\CategoriaHelper::ordensDoCardapio($db, $tenantId, $filialId)
+);
+$produtosPorCategoria = array_replace(array_flip($ordemCategorias), $produtosPorCategoria);
+$categoriasInfo = array_replace(array_flip($ordemCategorias), $categoriasInfo);
 
 // Parse opening hours - support multiple periods per day
 $horarios = json_decode($filial['horario_funcionamento'] ?? '{}', true);
@@ -329,6 +336,42 @@ if (!$logoUrl) {
 // Get primary color
 $primaryColor = $filial['cor_primaria'] ?? '#FFD700';
 
+// Cor do texto sobre a cor primária (contraste automático)
+$onPrimary = '#fff';
+$hexCor = ltrim($primaryColor, '#');
+if (strlen($hexCor) === 3) {
+    $hexCor = $hexCor[0] . $hexCor[0] . $hexCor[1] . $hexCor[1] . $hexCor[2] . $hexCor[2];
+}
+if (preg_match('/^[0-9a-fA-F]{6}$/', $hexCor)) {
+    $lum = (0.299 * hexdec(substr($hexCor, 0, 2)) + 0.587 * hexdec(substr($hexCor, 2, 2)) + 0.114 * hexdec(substr($hexCor, 4, 2))) / 255;
+    $onPrimary = $lum > 0.6 ? '#111' : '#fff';
+}
+
+// Dados enxutos para o cardápio moderno (JS)
+function mmSlim($p) {
+    return [
+        'id' => (int)($p['id'] ?? 0),
+        'nome' => $p['nome'] ?? '',
+        'descricao' => $p['descricao'] ?? '',
+        'imagem' => $p['imagem'] ?? null,
+        'preco_normal' => (float)($p['preco_normal'] ?? 0),
+        'preco_promocional' => isset($p['preco_promocional']) ? (float)$p['preco_promocional'] : null,
+        'em_promocao' => !empty($p['em_promocao']),
+        'categoria_nome' => $p['categoria_nome'] ?? null,
+    ];
+}
+$mmCategorias = [];
+foreach ($produtosPorCategoria as $mmNome => $mmLista) {
+    $mmImg = null;
+    foreach ($mmLista as $mmP) {
+        if (!empty($mmP['imagem'])) { $mmImg = $mmP['imagem']; break; }
+    }
+    $mmCategorias[] = ['nome' => $mmNome, 'imagem' => $mmImg, 'produtos' => array_map('mmSlim', $mmLista)];
+}
+$mmPromocoes = array_map('mmSlim', $produtosPromocao ?? []);
+$mmMaisVendidos = array_map('mmSlim', $produtosMaisVendidos ?? []);
+$mmJsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
+
 // Get payment methods - check if there's a configuration
 $formasPagamento = [];
 if ($filial['aceita_pagamento_online'] || $filial['aceita_pagamento_na_hora']) {
@@ -355,6 +398,100 @@ if (count($enderecoParts) > 1) {
 if (count($enderecoParts) > 2) {
     $enderecoCidade = trim($enderecoParts[2] ?? '');
 }
+
+// Dados do cabeçalho
+if ($horarioHoje && !empty($horarioHoje['aberto']) && !empty($horarioHoje['periodos'])) {
+    $heroHorario = implode(' · ', array_map(function ($per) { return $per['inicio'] . '–' . $per['fim']; }, $horarioHoje['periodos']));
+} else {
+    $heroHorario = 'Fechado hoje';
+}
+$heroEntregaMin = (int)($filial['tempo_medio_preparo'] ?? 20) + 10;
+$heroEndereco = trim($enderecoRua . ($enderecoBairro ? ' · ' . $enderecoBairro : ''));
+$heroFone = preg_replace('/\D/', '', $filial['telefone'] ?? '');
+if (strlen($heroFone) >= 10 && strlen($heroFone) <= 11) {
+    $heroFone = '55' . $heroFone;
+}
+
+// ---------- SEO: título, descrição, canonical, Open Graph e dados estruturados (Restaurant + Menu) ----------
+try {
+    $seoBase = \System\Tema::baseUrl();
+    $seoUrl = $seoBase['url'] . 'index.php?view=cardapio_online&tenant=' . (int)$tenantId . '&filial=' . (int)$filialId;
+    $seoAbs = function ($u) use ($seoBase) {
+        if (!$u) { return null; }
+        return preg_match('~^https?://~i', $u) ? $u : $seoBase['url'] . ltrim($u, '/');
+    };
+    $seoNome = trim((string)$filial['nome']);
+    $seoCidade = trim((string)($filial['cidade'] ?? ''));
+    $seoQtdProd = count($produtos);
+    $seoQtdCat = count($produtosPorCategoria);
+    $seoNomesCat = array_slice(array_values(array_filter(array_keys($produtosPorCategoria), fn($c) => $c && $c !== 'Outros')), 0, 5);
+    $seoDesc = 'Veja o cardápio online do ' . $seoNome . ($seoCidade ? ' em ' . $seoCidade : '')
+        . ' e faça seu pedido pelo celular, para entrega ou retirada.'
+        . ($seoQtdProd ? ' ' . $seoQtdProd . ' produtos em ' . $seoQtdCat . ' categorias' . ($seoNomesCat ? ': ' . implode(', ', $seoNomesCat) : '') . '.' : '');
+    $seoDesc = mb_strimwidth($seoDesc, 0, 300, '…');
+    $seoImagem = $seoAbs($logoUrl);
+    if (!$seoImagem) {
+        foreach ($produtos as $seoP) { if (!empty($seoP['imagem'])) { $seoImagem = $seoAbs($seoP['imagem']); break; } }
+    }
+
+    $seoDias = ['segunda' => 'Monday', 'terca' => 'Tuesday', 'quarta' => 'Wednesday', 'quinta' => 'Thursday', 'sexta' => 'Friday', 'sabado' => 'Saturday', 'domingo' => 'Sunday'];
+    $seoHorarios = [];
+    foreach ($horarios as $seoDia => $seoCfg) {
+        if (!isset($seoDias[$seoDia]) || empty($seoCfg['aberto'])) { continue; }
+        foreach ((array)($seoCfg['periodos'] ?? []) as $seoPer) {
+            if (!empty($seoPer['inicio']) && !empty($seoPer['fim'])) {
+                $seoHorarios[] = ['@type' => 'OpeningHoursSpecification', 'dayOfWeek' => $seoDias[$seoDia], 'opens' => $seoPer['inicio'], 'closes' => $seoPer['fim']];
+            }
+        }
+    }
+
+    $seoSecoes = [];
+    $seoItensTotal = 0;
+    foreach ($produtosPorCategoria as $seoCatNome => $seoLista) {
+        if ($seoItensTotal >= 150 || count($seoSecoes) >= 20) { break; }
+        $seoItens = [];
+        foreach ($seoLista as $seoP) {
+            if ($seoItensTotal >= 150) { break; }
+            $seoPreco = (!empty($seoP['em_promocao']) && !empty($seoP['preco_promocional']) && $seoP['preco_promocional'] > 0) ? $seoP['preco_promocional'] : $seoP['preco_normal'];
+            $seoItem = ['@type' => 'MenuItem', 'name' => (string)$seoP['nome'], 'offers' => ['@type' => 'Offer', 'price' => number_format((float)$seoPreco, 2, '.', ''), 'priceCurrency' => 'BRL']];
+            if (!empty($seoP['descricao'])) { $seoItem['description'] = mb_strimwidth(trim(strip_tags($seoP['descricao'])), 0, 200, '…'); }
+            if (!empty($seoP['imagem'])) { $seoItem['image'] = $seoAbs($seoP['imagem']); }
+            $seoItens[] = $seoItem;
+            $seoItensTotal++;
+        }
+        if ($seoItens) { $seoSecoes[] = ['@type' => 'MenuSection', 'name' => (string)$seoCatNome, 'hasMenuItem' => $seoItens]; }
+    }
+
+    $seoRestaurante = array_filter([
+        '@context' => 'https://schema.org',
+        '@type' => 'Restaurant',
+        '@id' => $seoUrl . '#restaurante',
+        'name' => $seoNome,
+        'url' => $seoUrl,
+        'image' => $seoImagem,
+        'description' => $seoDesc,
+        'telephone' => strlen($heroFone) >= 12 ? '+' . $heroFone : null,
+        'address' => !empty($filial['endereco']) ? ['@type' => 'PostalAddress', 'streetAddress' => $filial['endereco'], 'addressCountry' => 'BR'] : null,
+        'openingHoursSpecification' => $seoHorarios ?: null,
+        'hasMenu' => $seoSecoes ? ['@type' => 'Menu', 'name' => 'Cardápio de ' . $seoNome, 'url' => $seoUrl, 'hasMenuSection' => $seoSecoes] : null,
+        'potentialAction' => ['@type' => 'OrderAction', 'target' => ['@type' => 'EntryPoint', 'urlTemplate' => $seoUrl, 'actionPlatform' => ['http://schema.org/DesktopWebPlatform', 'http://schema.org/MobileWebPlatform']], 'deliveryMethod' => ['http://purl.org/goodrelations/v1#DeliveryModeOwnFleet', 'http://purl.org/goodrelations/v1#DeliveryModePickUp']],
+    ], fn($v) => $v !== null && $v !== '');
+
+    \System\Tema::seo([
+        'title' => $seoNome . ' · Cardápio online' . ($seoCidade ? ' em ' . $seoCidade : ''),
+        'description' => $seoDesc,
+        'canonical' => $seoUrl,
+        'image' => $seoImagem,
+        'icone' => $logoUrl,
+        'site_name' => $seoNome,
+        'type' => 'restaurant.restaurant',
+        // links de mesa/comanda são de uso interno do salão: não entram no Google
+        'robots' => $mesaId ? 'noindex, follow' : 'index, follow, max-image-preview:large',
+        'jsonld' => [$seoRestaurante],
+    ]);
+} catch (\Throwable $seoErro) {
+    error_log('Cardapio SEO: ' . $seoErro->getMessage());
+}
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -364,6 +501,12 @@ if (count($enderecoParts) > 2) {
     <title><?php echo htmlspecialchars($filial['nome']); ?> - Cardápio Online</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/bold/style.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/duotone/style.css">
     
     <?php
     // Get pixel code from filial_settings
@@ -381,6 +524,7 @@ if (count($enderecoParts) > 2) {
         :root {
             --primary-color: <?php echo $primaryColor; ?>;
             --header-bg: <?php echo $primaryColor; ?>;
+            --on-primary: <?php echo $onPrimary; ?>;
         }
         
         
@@ -1752,34 +1896,228 @@ if (count($enderecoParts) > 2) {
                 font-size: 1.2rem;
             }
         }
+
+        /* ===== Cardápio moderno ===== */
+        :root {
+            --mm-bg: #f4f5f8; --mm-line: #e9ebf0; --mm-soft: #f1f2f6; --mm-text: #0f1115; --mm-muted: #6b7280;
+            --mm-tint: color-mix(in srgb, var(--primary-color) 10%, #fff);
+            --mm-shadow: 0 1px 2px rgba(15,17,21,.04), 0 10px 28px rgba(15,17,21,.07);
+            --mm-font: 'Plus Jakarta Sans', 'Segoe UI', Tahoma, sans-serif;
+        }
+        body { background-color: var(--mm-bg); font-family: var(--mm-font); color: var(--mm-text); }
+        #tab-itens .search-container,
+        #tab-itens .carousel-section,
+        #tab-itens .categories-section,
+        #tab-itens #categoryProductsSection { display: none !important; }
+        .mm, .mm-ov, .mm-cartbar, .hero, .nav-tabs-container { font-family: var(--mm-font); }
+
+        /* Cabeçalho */
+        .hero { position: relative; overflow: hidden; color: #fff; text-align: center; padding: 34px 20px 64px;
+            background:
+                radial-gradient(120% 90% at 88% -15%, color-mix(in srgb, var(--primary-color) 62%, transparent), transparent 62%),
+                radial-gradient(90% 80% at -10% 110%, color-mix(in srgb, var(--primary-color) 34%, transparent), transparent 58%),
+                linear-gradient(180deg, #0c0e14, #12151d); }
+        .hero-orb { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .5; pointer-events: none; }
+        .hero-orb-a { width: 220px; height: 220px; right: -60px; top: -80px; background: var(--primary-color); }
+        .hero-orb-b { width: 180px; height: 180px; left: -70px; bottom: -90px; background: color-mix(in srgb, var(--primary-color) 60%, #ff7a00); opacity: .3; }
+        .hero-inner { position: relative; z-index: 1; max-width: 760px; margin: 0 auto; }
+        .hero-logo { width: 96px; height: 96px; margin: 0 auto 14px; border-radius: 50%; background: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden;
+            box-shadow: 0 0 0 5px rgba(255,255,255,.1), 0 0 0 1px rgba(255,255,255,.35), 0 18px 40px rgba(0,0,0,.5), 0 0 50px color-mix(in srgb, var(--primary-color) 45%, transparent); }
+        .hero-logo img { width: 100%; height: 100%; object-fit: cover; }
+        .hero-initials { width: 100%; height: 100%; align-items: center; justify-content: center; display: flex; font-weight: 800; font-size: 1.9rem; color: #0c0e14; background: #fff; }
+        .hero-name { margin: 0 0 6px; font-size: 1.65rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; text-shadow: none; color: #fff; }
+        .hero-tag { margin: 0 auto 16px; max-width: 460px; font-size: .92rem; line-height: 1.45; color: rgba(255,255,255,.72); }
+        .hero-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+        .hero-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 8px 13px; border-radius: 999px; font-size: .8rem; font-weight: 600; color: #fff; text-decoration: none;
+            background: rgba(255,255,255,.09); border: 1px solid rgba(255,255,255,.16); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+        .hero-chip i { font-size: 1.05rem; color: color-mix(in srgb, var(--primary-color) 55%, #fff); flex: none; }
+        .hero-chip-addr span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
+        .hero-status .dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 4px rgba(52,211,153,.25); }
+        .hero-status.fechado .dot { background: #f87171; box-shadow: 0 0 0 4px rgba(248,113,113,.25); }
+        .hero-cta { background: #25d366; border-color: #25d366; color: #fff; }
+        .hero-cta i { color: #fff; }
+        .hero-cta:hover { color: #fff; filter: brightness(1.05); }
+        .hero-name, .mm-title, .mm-sh-body h3 { word-spacing: .06em; }
+        @media (max-width: 639px) {
+            .hero { padding: 24px 14px 52px; }
+            .hero-logo { width: 78px; height: 78px; margin-bottom: 10px; }
+            .hero-name { font-size: 1.35rem; }
+            .hero-tag { font-size: .8rem; margin-bottom: 12px; }
+            .hero-chips { gap: 6px; }
+            .hero-chip { padding: 6px 10px; font-size: .72rem; gap: 5px; }
+            .hero-chip i { font-size: .95rem; }
+            .hero-chip-addr span { max-width: 150px; }
+        }
+
+        /* Abas */
+        .nav-tabs-container { background: transparent; border: 0; padding: 0 16px; margin-top: -28px; position: relative; z-index: 5; }
+        .nav-tabs-custom { max-width: 560px; margin: 0 auto; padding: 5px; gap: 4px; background: #fff; border-radius: 18px; box-shadow: 0 12px 32px rgba(15,17,21,.16); }
+        .nav-tabs-custom .nav-link { padding: 11px 4px; border: 0; border-radius: 13px; font-size: .84rem; font-weight: 700; color: var(--mm-muted); background: none; }
+        .nav-tabs-custom .nav-link:hover { background: var(--mm-soft); color: var(--mm-text); }
+        .nav-tabs-custom .nav-link.active { background: var(--primary-color); color: var(--on-primary); box-shadow: 0 8px 18px color-mix(in srgb, var(--primary-color) 38%, transparent); }
+        .main-content-wrapper { padding-top: 22px; }
+
+        /* Busca e categorias */
+        .mm-search { position: relative; margin-bottom: 12px; }
+        .mm-search i { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: #8b93a1; font-size: 1.2rem; pointer-events: none; }
+        .mm-search input { width: 100%; height: 52px; border: 0; border-radius: 16px; padding: 0 16px 0 46px; background: #fff; box-shadow: var(--mm-shadow); font-family: var(--mm-font); font-size: .95rem; font-weight: 500; color: var(--mm-text); transition: box-shadow .15s; }
+        .mm-search input::placeholder { color: #9aa2af; }
+        .mm-search input:focus { outline: none; box-shadow: 0 0 0 2px var(--primary-color), var(--mm-shadow); }
+
+        .mm-layout { display: block; }
+        .mm-nav { position: sticky; top: 0; z-index: 20; display: flex; gap: 6px; overflow-x: auto; padding: 10px 0 12px; margin-bottom: 6px; background: var(--mm-bg); scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+        .mm-nav::-webkit-scrollbar { display: none; }
+        .mm-chip { flex: none; display: flex; flex-direction: column; align-items: center; gap: 7px; width: 78px; padding: 0; background: none; border: 0; cursor: pointer; color: var(--mm-muted); font-family: var(--mm-font); font-size: .74rem; font-weight: 600; -webkit-tap-highlight-color: transparent; }
+        .mm-chip-img { width: 64px; height: 64px; border-radius: 22px; background: #fff center / cover no-repeat; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; color: #9aa2af; font-size: 1.5rem; transition: .18s; overflow: hidden; box-shadow: 0 4px 14px rgba(15,17,21,.1); }
+        .mm-chip.fav .mm-chip-img { background: linear-gradient(135deg, var(--primary-color), color-mix(in srgb, var(--primary-color) 50%, #ff6a00)); color: var(--on-primary); border-color: transparent; }
+        .mm-chip.active { color: var(--mm-text); }
+        .mm-chip.active .mm-chip-img { border-color: var(--primary-color); box-shadow: 0 10px 22px color-mix(in srgb, var(--primary-color) 38%, transparent); transform: translateY(-2px); }
+        .mm-chip-label { max-width: 78px; text-align: center; line-height: 1.15; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+        .mm-title { display: flex; align-items: center; gap: 9px; margin: 8px 0 14px; font-size: 1.2rem; font-weight: 800; letter-spacing: -.01em; color: var(--mm-text); }
+        .mm-title small { font-size: .8rem; font-weight: 600; color: var(--mm-muted); }
+        .mm-title i { font-size: 1.35rem; }
+        .mm-section + .mm-section { margin-top: 26px; }
+        .mm-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+
+        /* Cards */
+        .mm-card { position: relative; display: flex; align-items: stretch; justify-content: space-between; gap: 14px; padding: 12px; background: #fff; border-radius: 22px; box-shadow: var(--mm-shadow); cursor: pointer; transition: transform .15s, box-shadow .15s; -webkit-tap-highlight-color: transparent; }
+        .mm-card:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(15,17,21,.05), 0 18px 38px rgba(15,17,21,.12); }
+        .mm-card:active { transform: scale(.985); }
+        .mm-card-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 2px 0; }
+        .mm-card-txt h4 { margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: -.01em; color: var(--mm-text); line-height: 1.25; }
+        .mm-card-txt p { margin: 0; font-size: .82rem; color: var(--mm-muted); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .mm-price { margin-top: auto; padding-top: 6px; font-weight: 800; font-size: 1.05rem; letter-spacing: -.01em; color: var(--mm-text); }
+        .mm-price s { font-weight: 500; font-size: .8rem; color: #a0a7b4; margin-right: 6px; }
+        .mm-price .mm-new { color: #e11d74; }
+        .mm-card-img { position: relative; flex: none; width: 108px; height: 108px; border-radius: 18px; background: var(--mm-soft); overflow: visible; }
+        .mm-card-img img { width: 100%; height: 100%; object-fit: cover; border-radius: 18px; display: block; }
+        .mm-card-img .mm-noimg { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 18px; background: var(--mm-soft); }
+        .mm-card-img .mm-noimg img.mm-arte { width: 86%; height: 86%; object-fit: contain; border-radius: 0; }
+        .mm-noimg { width: 100%; height: 100%; border-radius: 18px; display: flex; align-items: center; justify-content: center; color: #c3c8d1; font-size: 2rem; background: linear-gradient(135deg, #f4f5f8, #e9ebf0); }
+        .mm-add { position: absolute; right: -7px; bottom: -7px; min-width: 40px; height: 40px; padding: 0 6px; border-radius: 14px; background: linear-gradient(135deg, var(--primary-color), color-mix(in srgb, var(--primary-color) 68%, #000)); color: var(--on-primary); display: flex; align-items: center; justify-content: center; font-size: 1.15rem; font-weight: 800; box-shadow: 0 10px 20px color-mix(in srgb, var(--primary-color) 45%, transparent); border: 3px solid #fff; cursor: pointer; transition: transform .12s, background .2s; }
+        .mm-add:active { transform: scale(.88); }
+        .mm-add .n { font-size: .95rem; }
+        .mm-add.ok { background: #16a34a; box-shadow: 0 10px 20px rgba(22,163,74,.4); }
+        .mm-tag { position: absolute; left: 7px; top: 7px; background: linear-gradient(135deg, #f43f8e, #e11d74); color: #fff; font-size: .62rem; font-weight: 800; letter-spacing: .05em; padding: 4px 9px; border-radius: 999px; box-shadow: 0 4px 10px rgba(225,29,116,.35); }
+
+        .mm-carousel { position: relative; }
+        .mm-hscroll { display: flex; gap: 12px; overflow-x: auto; padding: 4px 2px 18px; margin-bottom: -6px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+            -webkit-mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent); }
+        .mm-hscroll::-webkit-scrollbar { display: none; }
+        .mm-drag { cursor: grab; }
+        .mm-drag.arrastando { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+        .mm-drag img { -webkit-user-drag: none; user-select: none; }
+        .mm-car-btn { display: none; position: absolute; top: calc(50% - 14px); z-index: 3; width: 42px; height: 42px; border: 0; border-radius: 50%; background: #fff; color: var(--mm-text); font-size: 1.1rem; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 8px 22px rgba(15,17,21,.2); transition: transform .12s; }
+        .mm-car-btn:hover { transform: scale(1.08); }
+        .mm-car-btn.prev { left: -8px; }
+        .mm-car-btn.next { right: -8px; }
+        @media (hover: hover) and (min-width: 768px) { .mm-car-btn { display: flex; } }
+        .mm-mini { position: relative; flex: none; width: 156px; background: #fff; border-radius: 22px; padding: 8px 8px 14px; box-shadow: var(--mm-shadow); cursor: pointer; }
+        .mm-mini .mm-card-img { width: 100%; height: 122px; }
+        .mm-mini h4 { margin: 12px 4px 2px; font-size: .9rem; font-weight: 700; color: var(--mm-text); line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.4em; }
+        .mm-mini .mm-price { padding: 4px 4px 0; font-size: .98rem; }
+        .mm-empty { text-align: center; color: var(--mm-muted); padding: 44px 10px; }
+        .mm-empty i { font-size: 2.2rem; display: block; margin-bottom: 8px; color: #b4bac6; }
+
+        @media (min-width: 640px) { .mm-grid { grid-template-columns: repeat(2, 1fr); } .hero-name { font-size: 2rem; } }
+        @media (min-width: 992px) {
+            .hero { padding: 48px 24px 78px; }
+            .hero-logo { width: 112px; height: 112px; }
+            .hero-name { font-size: 2.4rem; }
+            .mm-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 28px; align-items: start; }
+            #mmContent { min-width: 0; }
+            .mm-nav { flex-direction: column; gap: 4px; overflow: visible; top: 16px; padding: 4px 0; margin: 0; max-height: calc(100vh - 32px); overflow-y: auto; background: transparent; }
+            .mm-chip { flex-direction: row; width: 100%; gap: 12px; padding: 8px; border-radius: 18px; text-align: left; font-size: .9rem; }
+            .mm-chip:hover { background: #fff; }
+            .mm-chip.active { background: #fff; box-shadow: var(--mm-shadow); }
+            .mm-chip-img { width: 46px; height: 46px; border-radius: 15px; font-size: 1.15rem; box-shadow: none; }
+            .mm-chip.active .mm-chip-img { transform: none; box-shadow: none; }
+            .mm-chip-label { max-width: none; text-align: left; -webkit-line-clamp: 1; font-size: .92rem; }
+        }
+
+        /* Tela de detalhe do produto */
+        .mm-ov { position: fixed; inset: 0; z-index: 2600; background: rgba(8,10,16,.6); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); opacity: 0; visibility: hidden; transition: opacity .2s, visibility .2s; display: flex; align-items: flex-end; justify-content: center; }
+        .mm-ov.open { opacity: 1; visibility: visible; }
+        .mm-sheet { position: relative; width: 100%; max-width: 560px; max-height: 92vh; display: flex; flex-direction: column; background: #fff; border-radius: 28px 28px 0 0; transform: translateY(40px); transition: transform .28s cubic-bezier(.2,.8,.2,1); overflow: hidden; }
+        .mm-ov.open .mm-sheet { transform: none; }
+        .mm-sh-hero { position: relative; flex: none; height: 230px; background: var(--mm-soft) center / cover no-repeat; display: flex; align-items: center; justify-content: center; color: #c3c8d1; font-size: 3.4rem; }
+        .mm-sh-hero::after { content: ''; position: absolute; inset: auto 0 0 0; height: 80px; background: linear-gradient(to top, #fff, transparent); }
+        .mm-sh-close { position: absolute; top: 14px; left: 14px; z-index: 2; width: 42px; height: 42px; border-radius: 50%; border: 0; background: rgba(255,255,255,.92); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); color: #111; box-shadow: 0 6px 16px rgba(0,0,0,.2); cursor: pointer; font-size: 1.15rem; display: flex; align-items: center; justify-content: center; }
+        .mm-sh-body { flex: 1; overflow-y: auto; padding: 2px 22px 18px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+        .mm-sh-body h3 { margin: 0 0 6px; font-size: 1.45rem; font-weight: 800; letter-spacing: -.02em; color: var(--mm-text); }
+        .mm-sh-desc { margin: 0 0 10px; font-size: .92rem; color: var(--mm-muted); line-height: 1.5; }
+        .mm-sh-price { font-size: 1.25rem; font-weight: 800; color: var(--mm-text); }
+        .mm-sh-price s { font-weight: 500; font-size: .9rem; color: #a0a7b4; margin-right: 8px; }
+        .mm-sh-price .mm-new { color: #e11d74; }
+        .mm-ing-h { display: flex; justify-content: space-between; align-items: baseline; margin: 22px 0 6px; padding-top: 16px; border-top: 1px solid var(--mm-line); font-weight: 800; color: var(--mm-text); }
+        .mm-ing-h small { font-weight: 500; color: var(--mm-muted); font-size: .76rem; }
+        .mm-row { display: flex; align-items: center; gap: 10px; padding: 12px 2px; border-bottom: 1px solid #f1f2f5; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+        .mm-row:last-child { border-bottom: 0; }
+        .mm-row-name { flex: 1; font-size: .94rem; font-weight: 500; color: var(--mm-text); transition: .15s; }
+        .mm-row.off .mm-row-name { color: #aab0bb; text-decoration: line-through; }
+        .mm-row-price { font-size: .8rem; font-weight: 700; color: var(--mm-muted); }
+        .mm-switch { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 50px; height: 30px; border-radius: 20px; background: #d3d7de; border: 0; outline: none; cursor: pointer; transition: background .18s; }
+        .mm-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.28); transition: transform .18s; }
+        .mm-switch:checked { background: var(--primary-color); }
+        .mm-switch:checked::after { transform: translateX(20px); }
+        .mm-more { width: 100%; margin-top: 6px; padding: 11px; border: 1px dashed #cfd4dc; border-radius: 14px; background: none; color: var(--mm-muted); font-family: var(--mm-font); font-weight: 600; font-size: .85rem; cursor: pointer; }
+        .mm-skel { height: 46px; border-radius: 14px; margin: 8px 0; background: linear-gradient(90deg, #f1f2f4 25%, #e8eaed 37%, #f1f2f4 63%); background-size: 400% 100%; animation: mmShine 1.2s ease infinite; }
+        @keyframes mmShine { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+        .mm-sh-foot { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--mm-line); background: #fff; }
+        .mm-qty { flex: none; display: flex; align-items: center; background: var(--mm-soft); border-radius: 16px; }
+        .mm-qty button { width: 42px; height: 50px; border: 0; background: none; font-size: 1.05rem; color: var(--mm-text); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+        .mm-qty button:disabled { opacity: .3; cursor: default; }
+        .mm-qty span { min-width: 26px; text-align: center; font-weight: 800; }
+        .mm-confirm { flex: 1; height: 50px; border: 0; border-radius: 16px; background: linear-gradient(135deg, var(--primary-color), color-mix(in srgb, var(--primary-color) 68%, #000)); color: var(--on-primary); font-family: var(--mm-font); font-weight: 800; font-size: 1rem; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; cursor: pointer; box-shadow: 0 10px 22px color-mix(in srgb, var(--primary-color) 38%, transparent); }
+        @media (min-width: 768px) {
+            .mm-ov { align-items: center; }
+            .mm-sheet { border-radius: 28px; max-height: 88vh; transform: scale(.96); }
+            .mm-ov.open .mm-sheet { transform: none; }
+        }
+
+        /* Barra do pedido */
+        .mm-cartbar { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translate(-50%, 150%); z-index: 900; width: calc(100% - 28px); max-width: 560px; height: 60px; border: 0; border-radius: 20px; background: linear-gradient(135deg, #0f1115, #1b1f2a); color: #fff; display: flex; align-items: center; justify-content: space-between; padding: 0 18px 0 12px; font-family: var(--mm-font); font-weight: 800; cursor: pointer; box-shadow: 0 16px 36px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.08), 0 0 30px color-mix(in srgb, var(--primary-color) 30%, transparent); transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+        .mm-cartbar.show { transform: translate(-50%, 0); }
+        .mm-cartbar.pop { animation: mmPop .35s ease; }
+        @keyframes mmPop { 0% { transform: translate(-50%, 0) scale(1); } 40% { transform: translate(-50%, -4px) scale(1.03); } 100% { transform: translate(-50%, 0) scale(1); } }
+        .mm-cartbar .mm-cb-n { min-width: 34px; height: 34px; padding: 0 9px; border-radius: 12px; background: var(--primary-color); color: var(--on-primary); display: inline-flex; align-items: center; justify-content: center; font-size: .9rem; }
+        .mm-cartbar .mm-cb-l { flex: 1; display: flex; align-items: center; gap: 8px; text-align: left; margin-left: 12px; }
+        .mm-cartbar .mm-cb-l i { font-size: 1.25rem; color: color-mix(in srgb, var(--primary-color) 60%, #fff); }
+        body.mm-has-cart .cart-button { display: none !important; }
+        body.mm-has-cart { padding-bottom: 90px; }
+        body.mm-lock { overflow: hidden; }
     </style>
 </head>
 <body>
-    <!-- Header Yellow -->
-    <div class="header-yellow">
-        <div class="logo-container">
+    <!-- Cabeçalho -->
+    <header class="hero">
+        <div class="hero-orb hero-orb-a"></div>
+        <div class="hero-orb hero-orb-b"></div>
+        <div class="hero-inner">
+            <div class="hero-logo">
                 <?php if ($logoUrl): ?>
-                    <img src="<?php echo htmlspecialchars($logoUrl); ?>" alt="Logo" class="logo-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-                <div class="logo-initials" style="display: none;">
-                        <?php echo strtoupper(substr($filial['nome'], 0, 2)); ?>
-                    </div>
+                    <img src="<?php echo htmlspecialchars($logoUrl); ?>" alt="Logo" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                    <span class="hero-initials" style="display: none;"><?php echo strtoupper(substr($filial['nome'], 0, 2)); ?></span>
                 <?php else: ?>
-                <div class="logo-initials">
-                        <?php echo strtoupper(substr($filial['nome'], 0, 2)); ?>
-                    </div>
+                    <span class="hero-initials"><?php echo strtoupper(substr($filial['nome'], 0, 2)); ?></span>
                 <?php endif; ?>
-                </div>
-        <h1 class="restaurant-name"><?php echo htmlspecialchars($filial['nome']); ?></h1>
-        <p style="color: white; font-size: 1.1rem; max-width: 600px; margin: 0 auto 15px auto; text-shadow: 1px 1px 2px rgba(0,0,0,0.3);">
-            Os Melhores Lanches da Cidade, Feitos com Amor e Ingredientes Frescos.
-        </p>
-        <span class="status-badge <?php echo $isOpen ? 'aberto' : 'fechado'; ?>">
-            <?php echo $isOpen ? 'Aberto' : 'Fechado'; ?>
-        </span>
-        <div class="mt-3">
-            <a href="#tab-itens" onclick="document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active')); document.querySelector('[data-tab=\'itens\']').classList.add('active'); document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active')); document.getElementById('tab-itens').classList.add('active');" class="btn btn-light" style="font-weight: bold; color: var(--header-bg); border-radius: 20px; padding: 8px 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">Veja o Cardápio</a>
+            </div>
+            <h1 class="hero-name"><?php echo htmlspecialchars($filial['nome']); ?></h1>
+            <p class="hero-tag">Os Melhores Lanches da Cidade, Feitos com Amor e Ingredientes Frescos.</p>
+            <div class="hero-chips">
+                <span class="hero-chip hero-status <?php echo $isOpen ? 'aberto' : 'fechado'; ?>"><span class="dot"></span><?php echo $isOpen ? 'Aberto agora' : 'Fechado'; ?></span>
+                <span class="hero-chip"><i class="ph-duotone ph-clock"></i><?php echo htmlspecialchars($heroHorario); ?></span>
+                <span class="hero-chip"><i class="ph-duotone ph-moped"></i>Entrega ~<?php echo $heroEntregaMin; ?> min</span>
+                <?php if ($heroEndereco): ?>
+                    <span class="hero-chip hero-chip-addr"><i class="ph-duotone ph-map-pin"></i><span><?php echo htmlspecialchars($heroEndereco); ?></span></span>
+                <?php endif; ?>
+                <?php if (strlen($heroFone) >= 12): ?>
+                    <a class="hero-chip hero-cta" href="https://wa.me/<?php echo $heroFone; ?>" target="_blank" rel="noopener"><i class="ph-fill ph-whatsapp-logo"></i>WhatsApp</a>
+                <?php endif; ?>
+            </div>
         </div>
-    </div>
+    </header>
     
     <!-- Navigation Tabs -->
     <div class="nav-tabs-container">
@@ -1806,7 +2144,18 @@ if (count($enderecoParts) > 2) {
             <?php if (empty($produtosPorCategoria)): ?>
                 <p class="text-center text-muted mt-4">Nenhum produto disponível no momento.</p>
             <?php else: ?>
-                <!-- Search Box -->
+                <div id="menuModern" class="mm">
+                    <div class="mm-search">
+                        <i class="ph-bold ph-magnifying-glass"></i>
+                        <input type="search" id="mmSearch" placeholder="O que você quer comer hoje?" autocomplete="off">
+                    </div>
+                    <div class="mm-layout">
+                        <nav class="mm-nav mm-drag" id="mmNav" aria-label="Categorias"></nav>
+                        <section id="mmContent"></section>
+                    </div>
+                </div>
+
+                <!-- Search Box (legado, oculto) -->
                 <div class="search-container">
                     <i class="fas fa-search search-icon"></i>
                     <input type="text" id="searchInput" class="search-box" placeholder="Buscar produtos..." autocomplete="off">
@@ -2637,36 +2986,12 @@ if (count($enderecoParts) > 2) {
                 `;
             });
             
-            // Filter out products that are already in the cart
-            const availableUpsells = upsellProducts ? upsellProducts.filter(prod => !cart.some(item => parseInt(item.id) === parseInt(prod.id))).slice(0, 3) : [];
+            // Sugestões: inteligentes quando o cardápio moderno está ativo; senão, só promoções fora do carrinho
+            const availableUpsells = window.mmSugestoes
+                ? window.mmSugestoes(3)
+                : (upsellProducts ? upsellProducts.filter(prod => !cart.some(item => parseInt(item.id) === parseInt(prod.id))).slice(0, 3) : []);
             
-            // Add upsell section
-            if (availableUpsells && availableUpsells.length > 0) {
-                let upsellHtml = `
-                    <div style="margin-top: 1rem; padding-top: 1rem; border-top: 2px solid #e0e0e0;">
-                        <h4 style="font-size: 1rem; margin-bottom: 0.8rem; color: #d35400;">
-                            <i class="fas fa-star me-2"></i> Aproveite também:
-                        </h4>
-                        <div style="display: flex; gap: 10px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin;">
-                `;
-                availableUpsells.forEach(prod => {
-                    const imgUrl = prod.imagem ? prod.imagem : 'assets/img/sem-imagem.jpg';
-                    const preco = parseFloat(prod.preco_promocional || prod.preco_normal || 0).toFixed(2).replace('.', ',');
-                    upsellHtml += `
-                            <div style="min-width: 140px; border: 1px solid #eee; border-radius: 8px; padding: 8px; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,0.05); flex: 0 0 auto;">
-                                <img src="${imgUrl}" alt="${prod.nome}" style="width: 100%; height: 80px; object-fit: cover; border-radius: 6px; margin-bottom: 5px;">
-                                <div style="font-size: 0.85rem; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${prod.nome}">${prod.nome}</div>
-                                <div style="color: #28a745; font-weight: bold; margin: 5px 0;">R$ ${preco}</div>
-                                <button onclick='adicionarProdutoUpsell(${JSON.stringify(prod).replace(/'/g, "&#39;")})' class="btn btn-sm btn-outline-primary" style="width: 100%; font-size: 0.8rem; padding: 0.2rem;">+ Adicionar</button>
-                            </div>
-                    `;
-                });
-                upsellHtml += `
-                        </div>
-                    </div>
-                `;
-                html += upsellHtml;
-            }
+            html += montarUpsellHtml(availableUpsells);
 
             // Add delivery options section before total
             if (mesaId) {
@@ -2708,6 +3033,63 @@ if (count($enderecoParts) > 2) {
             cartItems.innerHTML = html;
         }
         
+        function montarUpsellHtml(lista) {
+            if (!lista || lista.length === 0) return '';
+            let h = `
+                <div style="margin-top: 1rem; padding-top: 1rem; border-top: 2px solid #e0e0e0;">
+                    <h4 style="font-size: 0.95rem; font-weight: 800; margin-bottom: 0.5rem; display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap;">
+                        <span style="display: flex; align-items: center; gap: 7px;"><i class="ph-fill ph-sparkle" style="color: var(--primary-color); font-size: 1.15rem;"></i> Combina com seu pedido</span>
+                        ${lista.length > 2 ? '<i class="ph-bold ph-arrows-horizontal" style="color: #9aa2af; font-size: 1.1rem;" title="Arraste para ver mais"></i>' : ''}
+                    </h4>
+                    <div class="mm-hscroll mm-drag" style="margin-bottom: 0; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);">
+            `;
+            lista.forEach(prod => {
+                const emPromo = prod.em_promocao && parseFloat(prod.preco_promocional) > 0;
+                const preco = parseFloat(emPromo ? prod.preco_promocional : prod.preco_normal || 0).toFixed(2).replace('.', ',');
+                const icone = '<div style="height: 84px; border-radius: 12px; background: #f1f2f6; display: flex; align-items: center; justify-content: center; color: #c3c8d1; font-size: 1.6rem;"><i class="ph-duotone ph-fork-knife"></i></div>';
+                const foto = prod.imagem
+                    ? `<img src="${prod.imagem}" alt="" draggable="false" style="width: 100%; height: 84px; object-fit: cover; border-radius: 12px; display: block;" onerror="this.outerHTML='<div style=&quot;height:84px;border-radius:12px;background:#f1f2f6;display:flex;align-items:center;justify-content:center;color:#c3c8d1;font-size:1.6rem&quot;><i class=&quot;ph-duotone ph-fork-knife&quot;></i></div>'">`
+                    : icone;
+                h += `
+                    <div style="width: 124px; flex: 0 0 auto; background: #fff; border-radius: 16px; padding: 8px 8px 10px; box-shadow: 0 1px 2px rgba(15,17,21,.05), 0 8px 22px rgba(15,17,21,.09);">
+                        ${foto}
+                        <div style="font-size: 0.8rem; font-weight: 700; margin: 8px 2px 2px; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.4em;" title="${prod.nome}">${prod.nome}</div>
+                        <div style="display: flex; align-items: center; justify-content: space-between; margin: 6px 2px 0;">
+                            <span style="font-weight: 800; font-size: 0.88rem; ${emPromo ? 'color: #e11d74;' : ''}">R$ ${preco}</span>
+                            <button type="button" aria-label="Adicionar ${prod.nome}" onclick='adicionarProdutoUpsell(${JSON.stringify(prod).replace(/'/g, "&#39;")})' style="width: 34px; height: 34px; border: 0; border-radius: 11px; background: linear-gradient(135deg, var(--primary-color), color-mix(in srgb, var(--primary-color) 68%, #000)); color: var(--on-primary); display: flex; align-items: center; justify-content: center; font-size: 1rem; cursor: pointer;"><i class="ph-bold ph-plus"></i></button>
+                        </div>
+                    </div>
+                `;
+            });
+            return h + `
+                    </div>
+                </div>
+            `;
+        }
+
+        /* Arrastar com o mouse para rolar listas horizontais (.mm-drag); no toque o navegador já faz isso. */
+        (function () {
+            let alvo = null, x0 = 0, s0 = 0, moveu = false;
+            document.addEventListener('pointerdown', (e) => {
+                if (e.pointerType !== 'mouse' || e.button !== 0) return;
+                const el = e.target.closest('.mm-drag');
+                if (!el || el.scrollWidth <= el.clientWidth) return;
+                alvo = el; x0 = e.clientX; s0 = el.scrollLeft; moveu = false;
+            });
+            document.addEventListener('pointermove', (e) => {
+                if (!alvo) return;
+                const dx = e.clientX - x0;
+                if (!moveu && Math.abs(dx) > 5) { moveu = true; alvo.classList.add('arrastando'); }
+                if (moveu) { alvo.scrollLeft = s0 - dx; e.preventDefault(); }
+            });
+            const fim = () => { if (alvo) alvo.classList.remove('arrastando'); alvo = null; };
+            document.addEventListener('pointerup', fim);
+            document.addEventListener('pointercancel', fim);
+            document.addEventListener('click', (e) => {
+                if (moveu) { e.stopPropagation(); e.preventDefault(); moveu = false; }
+            }, true);
+        })();
+
         function adicionarProdutoUpsell(produto) {
             let cartItem = {
                 id: produto.id,
@@ -3178,12 +3560,46 @@ if (count($enderecoParts) > 2) {
                             <div id="enderecoSection" style="display: block;">
                                 <input type="text" class="form-control mb-2" id="deliveryAddress" placeholder="Rua, número, complemento">
                                 <?php if (!empty($bairrosEntrega)): ?>
-                                    <select class="form-select mb-2" id="deliveryNeighborhood" onchange="atualizarTaxaEntregaSelectLocal()">
+                                    <style>
+                                        #bairroPicker { margin-bottom: 8px; }
+                                        #bairroPicker .bp-field { position: relative; }
+                                        #bairroPicker .bp-field > i.bp-ico { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: #888; pointer-events: none; }
+                                        #bairroPicker .bp-field > i.bp-caret { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: #888; pointer-events: none; transition: transform .15s; }
+                                        #bairroPicker.aberto .bp-caret { transform: translateY(-50%) rotate(180deg); }
+                                        #bairroBusca { padding-left: 36px; padding-right: 34px; }
+                                        #bairroLista { display: none; margin-top: 6px; max-height: 210px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; border: 1px solid #dee2e6; border-radius: 10px; background: #fff; }
+                                        #bairroPicker.aberto #bairroLista { display: block; }
+                                        #bairroLista .bp-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 11px 14px; border: 0; border-bottom: 1px solid #f0f0f0; background: #fff; text-align: left; font-size: 0.95rem; color: #222; cursor: pointer; }
+                                        #bairroLista .bp-item:last-child { border-bottom: 0; }
+                                        #bairroLista .bp-item:active, #bairroLista .bp-item:hover { background: #f6f7f9; }
+                                        #bairroLista .bp-item.sel { background: color-mix(in srgb, var(--primary-color) 10%, #fff); box-shadow: inset 3px 0 0 var(--primary-color); font-weight: 600; }
+                                        #bairroLista .bp-taxa { flex: none; font-size: 0.8rem; font-weight: 600; color: #444; background: #eef0f3; border-radius: 20px; padding: 3px 10px; }
+                                        #bairroLista .bp-fora { color: #8a5a00; background: #fff8e6; font-weight: 600; }
+                                        #bairroLista .bp-vazio { padding: 12px 14px; color: #777; font-size: 0.9rem; }
+                                    </style>
+                                    <div id="bairroPicker">
+                                        <div class="bp-field">
+                                            <i class="fas fa-search bp-ico"></i>
+                                            <input type="text" class="form-control" id="bairroBusca" placeholder="Toque para escolher seu bairro" autocomplete="off" inputmode="search" onfocus="abrirBairroLista()" oninput="filtrarBairros(this.value)">
+                                            <i class="fas fa-chevron-down bp-caret"></i>
+                                        </div>
+                                        <div id="bairroLista" role="listbox"></div>
+                                    </div>
+                                    <select class="form-select mb-2" id="deliveryNeighborhood" style="display: none;" onchange="onBairroChange()">
                                         <option value="">Selecione seu Bairro</option>
                                         <?php foreach($bairrosEntrega as $b): ?>
                                             <option value="<?php echo htmlspecialchars($b['bairro']); ?>" data-taxa="<?php echo $b['taxa']; ?>"><?php echo htmlspecialchars($b['bairro']); ?> - R$ <?php echo number_format($b['taxa'], 2, ',', '.'); ?></option>
                                         <?php endforeach; ?>
+                                        <option value="__fora__">Meu bairro não está na lista</option>
                                     </select>
+                                    <div id="bairroForaBox" class="alert alert-warning mb-2" style="display: none;">
+                                        <div class="mb-2"><i class="fas fa-exclamation-triangle"></i> <strong id="bairroForaTitulo">Não encontramos seu bairro na lista.</strong></div>
+                                        <small class="d-block mb-2">Pode ser que ainda não entreguemos aí, ou que a taxa precise ser combinada. Fale com <?php echo htmlspecialchars($filial['nome'] ?? 'o estabelecimento'); ?> para verificar.</small>
+                                        <a id="bairroForaWhats" href="#" target="_blank" rel="noopener" onclick="montarLinkBairroWhats()" class="btn btn-success w-100" style="display: none;">
+                                            <i class="fab fa-whatsapp"></i> Falar com o estabelecimento
+                                        </a>
+                                        <small id="bairroForaSemTel" class="d-block text-muted" style="display: none;">Contato não cadastrado. Retire no balcão ou ligue para o estabelecimento.</small>
+                                    </div>
                                 <?php else: ?>
                                     <input type="text" class="form-control mb-2" id="deliveryNeighborhood" placeholder="Bairro">
                                 <?php endif; ?>
@@ -3263,9 +3679,20 @@ if (count($enderecoParts) > 2) {
                                 </select>
                             </div>
                             <div class="mb-3" id="trocoField" style="display: none;">
-                                <label class="form-label">Troco para quanto?</label>
-                                <input type="number" class="form-control" id="trocoPara" step="0.01" min="0" placeholder="0,00">
-                                <small class="text-muted">Informe o valor que você vai pagar em dinheiro</small>
+                                <label class="form-label fw-semibold">Precisa de troco?</label>
+                                <div class="d-flex gap-2 mb-2">
+                                    <button type="button" class="btn btn-outline-secondary flex-fill" id="trocoNao" onclick="escolherTroco(false)">Não preciso</button>
+                                    <button type="button" class="btn btn-outline-secondary flex-fill" id="trocoSim" onclick="escolherTroco(true)">Sim, preciso</button>
+                                </div>
+                                <div id="trocoValorBox" style="display: none;">
+                                    <label class="form-label">Troco para quanto?</label>
+                                    <div class="input-group">
+                                        <span class="input-group-text">R$</span>
+                                        <input type="number" inputmode="decimal" class="form-control" id="trocoPara" step="0.01" min="0" placeholder="0,00">
+                                    </div>
+                                    <div id="trocoSugestoes" class="d-flex flex-wrap gap-2 mt-2"></div>
+                                    <small class="text-muted d-block mt-2" id="trocoDica"></small>
+                                </div>
                             </div>
                             <div class="d-flex gap-2 mt-3">
                                 <button class="btn btn-secondary flex-fill" onclick="voltarPasso()">Voltar</button>
@@ -3497,7 +3924,7 @@ if (count($enderecoParts) > 2) {
                 
                 // Validar dados do cliente
                 const name = document.getElementById('customerName').value.trim();
-                const cpf = document.getElementById('customerCpf').value.trim();
+                const cpf = (document.getElementById('customerCpf')?.value || '').trim();
                 const errorDiv = document.getElementById('checkoutError');
                 const cpfRequiredMsg = document.getElementById('cpfRequiredMsg');
                 
@@ -3516,9 +3943,9 @@ if (count($enderecoParts) > 2) {
                 // Just hide/show message based on field state
                 if (cpf && cpf.trim()) {
                     if (cpfRequiredMsg) cpfRequiredMsg.style.display = 'none';
-                    document.getElementById('customerCpf').classList.remove('is-invalid');
+                    document.getElementById('customerCpf')?.classList.remove('is-invalid');
                 } else {
-                    document.getElementById('customerCpf').classList.remove('is-invalid');
+                    document.getElementById('customerCpf')?.classList.remove('is-invalid');
                 }
                 
                 // Check delivery type - if pickup, skip step 3 (address) and go to step 4 (payment)
@@ -3599,12 +4026,25 @@ if (count($enderecoParts) > 2) {
                 }
                 
                 if (formaPagamento === 'Dinheiro') {
-                    const troco = document.getElementById('trocoPara').value;
-                    if (!troco || parseFloat(troco) <= 0) {
-                        showToast('Por favor, informe o valor do troco', 'info');
+                    if (precisaTroco === null) {
+                        showToast('Por favor, informe se você precisa de troco', 'info');
                         return;
                     }
-                    trocoPara = parseFloat(troco);
+                    if (precisaTroco) {
+                        const troco = parseFloat(document.getElementById('trocoPara').value);
+                        const totalAtual = totalPedidoAtual();
+                        if (!troco || troco <= 0) {
+                            showToast('Por favor, informe para quanto você precisa de troco', 'info');
+                            return;
+                        }
+                        if (troco <= totalAtual) {
+                            showToast('O valor precisa ser maior que o total do pedido (R$ ' + totalAtual.toFixed(2).replace('.', ',') + ')', 'info');
+                            return;
+                        }
+                        trocoPara = troco;
+                    } else {
+                        trocoPara = null;
+                    }
                 } else {
                     trocoPara = null;
                 }
@@ -3618,16 +4058,61 @@ if (count($enderecoParts) > 2) {
             mostrarPasso(fromStep + 1);
         }
         
+        let precisaTroco = null;
+
+        function totalPedidoAtual() {
+            const subtotal = cart.reduce((sum, item) => sum + (parseFloat(item.preco_normal || 0) * item.quantity), 0);
+            const deliveryType = document.getElementById('deliveryTypeSelect').value;
+            return subtotal + (deliveryType === 'delivery' ? deliveryFee : 0);
+        }
+
+        function resetTrocoUI() {
+            precisaTroco = null;
+            const input = document.getElementById('trocoPara');
+            if (input) input.value = '';
+            const box = document.getElementById('trocoValorBox');
+            if (box) box.style.display = 'none';
+            ['trocoNao', 'trocoSim'].forEach(id => {
+                const b = document.getElementById(id);
+                if (b) b.className = 'btn btn-outline-secondary flex-fill';
+            });
+        }
+
+        function escolherTroco(sim) {
+            precisaTroco = sim;
+            document.getElementById('trocoNao').className = 'btn flex-fill ' + (sim ? 'btn-outline-secondary' : 'btn-primary');
+            document.getElementById('trocoSim').className = 'btn flex-fill ' + (sim ? 'btn-primary' : 'btn-outline-secondary');
+            const box = document.getElementById('trocoValorBox');
+            const input = document.getElementById('trocoPara');
+            if (!sim) {
+                box.style.display = 'none';
+                input.value = '';
+                return;
+            }
+            box.style.display = 'block';
+            const total = totalPedidoAtual();
+            document.getElementById('trocoDica').textContent = 'Total do pedido: R$ ' + total.toFixed(2).replace('.', ',') + '. Informe a nota com a qual você vai pagar.';
+            const sug = document.getElementById('trocoSugestoes');
+            sug.innerHTML = '';
+            [10, 20, 50, 100, 200].filter(n => n > total).slice(0, 3).forEach(n => {
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'btn btn-sm btn-outline-secondary rounded-pill';
+                chip.textContent = 'R$ ' + n;
+                chip.addEventListener('click', () => { input.value = n; });
+                sug.appendChild(chip);
+            });
+            if (!input.value) input.focus();
+        }
+
         function toggleTrocoField() {
             const formaPagamento = document.getElementById('formaPagamentoDetalhada').value;
             const trocoField = document.getElementById('trocoField');
             if (formaPagamento === 'Dinheiro') {
                 trocoField.style.display = 'block';
-                document.getElementById('trocoPara').required = true;
             } else {
                 trocoField.style.display = 'none';
-                document.getElementById('trocoPara').required = false;
-                document.getElementById('trocoPara').value = '';
+                resetTrocoUI();
             }
         }
         
@@ -3653,9 +4138,10 @@ if (count($enderecoParts) > 2) {
                             const formaPagamentoSelect = document.getElementById('formaPagamentoDetalhada');
                             if (formaPagamentoSelect) formaPagamentoSelect.value = formaPagamentoDetalhada;
                             toggleTrocoField();
-                            if (trocoPara) {
+                            if (formaPagamentoDetalhada === 'Dinheiro' && precisaTroco !== null) {
+                                escolherTroco(precisaTroco);
                                 const trocoInput = document.getElementById('trocoPara');
-                                if (trocoInput) trocoInput.value = trocoPara;
+                                if (precisaTroco && trocoPara && trocoInput) trocoInput.value = trocoPara;
                             }
                         }
                     } else {
@@ -3667,12 +4153,8 @@ if (count($enderecoParts) > 2) {
                     formaPagamentoDetalhada = '';
                     trocoPara = null;
                     const formaPagamentoSelect = document.getElementById('formaPagamentoDetalhada');
-                    const trocoInput = document.getElementById('trocoPara');
                     if (formaPagamentoSelect) formaPagamentoSelect.value = '';
-                    if (trocoInput) {
-                        trocoInput.value = '';
-                        trocoInput.required = false;
-                    }
+                    resetTrocoUI();
                     const trocoField = document.getElementById('trocoField');
                     if (trocoField) trocoField.style.display = 'none';
                     mostrarPasso(4);
@@ -3775,7 +4257,7 @@ if (count($enderecoParts) > 2) {
                     
                     if (!foiCriadoAgora) {
                         document.getElementById('customerName').value = data.cliente.nome || '';
-                        document.getElementById('customerEmail').value = data.cliente.email || '';
+                        { const _em = document.getElementById('customerEmail'); if (_em) _em.value = data.cliente.email || ''; }
                         if (document.getElementById('customerCpf')) document.getElementById('customerCpf').value = data.cliente.cpf || '';
                         
                         const resultDiv = document.getElementById('clienteSearchResult');
@@ -3798,6 +4280,168 @@ if (count($enderecoParts) > 2) {
             if (valor.length > 10) valor = `${valor.substring(0, 10)}-${valor.substring(10)}`;
             input.value = valor;
         }
+
+        const BAIRROS_ENTREGA = <?php echo json_encode(array_map(function($b) { return ['bairro' => $b['bairro'], 'taxa' => (float)$b['taxa']]; }, $bairrosEntrega), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+        const FILIAL_WHATS = <?php echo json_encode(preg_replace('/\D/', '', $filial['telefone'] ?? '')); ?>;
+
+        function normalizarTexto(s) {
+            return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+        }
+
+        function montarLinkBairroWhats() {
+            const link = document.getElementById('bairroForaWhats');
+            const semTel = document.getElementById('bairroForaSemTel');
+            if (!link || !semTel) return;
+            const bairro = (document.getElementById('bairroBusca')?.value || '').trim();
+            const endereco = (document.getElementById('deliveryAddress')?.value || '').trim();
+            let msg = 'Olá! Gostaria de fazer um pedido para entrega, mas meu bairro não está na lista de entregas.';
+            if (bairro) msg += '\nBairro: ' + bairro;
+            if (endereco) msg += '\nEndereço: ' + endereco;
+            let fone = FILIAL_WHATS || '';
+            if (fone.length >= 10 && fone.length <= 11) fone = '55' + fone;
+            if (fone.length >= 12) {
+                link.href = 'https://wa.me/' + fone + '?text=' + encodeURIComponent(msg);
+                link.style.display = 'block';
+                semTel.style.display = 'none';
+            } else {
+                link.style.display = 'none';
+                semTel.style.display = 'block';
+            }
+        }
+
+        function mostrarBairroFora(texto, nenhumResultado) {
+            const box = document.getElementById('bairroForaBox');
+            const titulo = document.getElementById('bairroForaTitulo');
+            if (!box || !titulo) return;
+            titulo.textContent = nenhumResultado && texto
+                ? 'Nenhum bairro encontrado para "' + texto + '".'
+                : 'Não encontramos seu bairro na lista.';
+            box.style.display = 'block';
+            montarLinkBairroWhats();
+        }
+
+        function bairroEhSelect() {
+            const sel = document.getElementById('deliveryNeighborhood');
+            return !!sel && sel.tagName === 'SELECT';
+        }
+
+        function abrirBairroLista() {
+            if (!bairroEhSelect()) return;
+            const picker = document.getElementById('bairroPicker');
+            const busca = document.getElementById('bairroBusca');
+            const sel = document.getElementById('deliveryNeighborhood');
+            picker.classList.add('aberto');
+            // com um bairro já escolhido, mostra a lista completa e deixa o texto selecionado para trocar fácil
+            const q = (sel.value && sel.value !== '__fora__' && busca.value === sel.value) ? '' : busca.value;
+            renderBairroLista(q);
+            if (sel.value && busca.value === sel.value) busca.select();
+            setTimeout(() => picker.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80);
+        }
+
+        function fecharBairroLista() {
+            document.getElementById('bairroPicker')?.classList.remove('aberto');
+        }
+
+        function renderBairroLista(q) {
+            const lista = document.getElementById('bairroLista');
+            const sel = document.getElementById('deliveryNeighborhood');
+            if (!lista || !sel) return;
+            const termo = normalizarTexto((q || '').trim());
+            const itens = termo ? BAIRROS_ENTREGA.filter(b => normalizarTexto(b.bairro).includes(termo)) : BAIRROS_ENTREGA;
+
+            lista.innerHTML = '';
+            itens.forEach(b => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'bp-item' + (sel.value === b.bairro ? ' sel' : '');
+                btn.setAttribute('role', 'option');
+                const nome = document.createElement('span');
+                nome.textContent = b.bairro;
+                const taxa = document.createElement('span');
+                taxa.className = 'bp-taxa';
+                taxa.textContent = 'R$ ' + b.taxa.toFixed(2).replace('.', ',');
+                btn.appendChild(nome);
+                btn.appendChild(taxa);
+                btn.addEventListener('click', () => selecionarBairro(b.bairro));
+                lista.appendChild(btn);
+            });
+            if (termo && itens.length === 0) {
+                const vazio = document.createElement('div');
+                vazio.className = 'bp-vazio';
+                vazio.textContent = 'Nenhum bairro encontrado para "' + (q || '').trim() + '".';
+                lista.appendChild(vazio);
+            }
+            const fora = document.createElement('button');
+            fora.type = 'button';
+            fora.className = 'bp-item bp-fora';
+            fora.setAttribute('role', 'option');
+            fora.innerHTML = '<span><i class="fas fa-map-marker-alt"></i> Meu bairro não está na lista</span>';
+            fora.addEventListener('click', selecionarBairroFora);
+            lista.appendChild(fora);
+        }
+
+        function filtrarBairros(q) {
+            if (!bairroEhSelect()) return;
+            const sel = document.getElementById('deliveryNeighborhood');
+            // editar o texto desfaz a escolha anterior (e zera a taxa)
+            if (sel.value && sel.value !== q) {
+                sel.value = '';
+                onBairroChange();
+            }
+            document.getElementById('bairroPicker').classList.add('aberto');
+            renderBairroLista(q);
+        }
+
+        function selecionarBairro(nome) {
+            const sel = document.getElementById('deliveryNeighborhood');
+            sel.value = nome;
+            document.getElementById('bairroBusca').value = nome;
+            fecharBairroLista();
+            document.getElementById('bairroBusca').blur();
+            onBairroChange();
+        }
+
+        function selecionarBairroFora() {
+            const sel = document.getElementById('deliveryNeighborhood');
+            sel.value = '__fora__';
+            fecharBairroLista();
+            document.getElementById('bairroBusca').blur();
+            onBairroChange();
+        }
+
+        function onBairroChange() {
+            const select = document.getElementById('deliveryNeighborhood');
+            if (!select) return;
+            if (select.value === '__fora__') {
+                deliveryFee = 0;
+                atualizarTaxaEntregaInfo();
+                mostrarBairroFora((document.getElementById('bairroBusca')?.value || '').trim(), false);
+                return;
+            }
+            const box = document.getElementById('bairroForaBox');
+            if (box) box.style.display = 'none';
+            if (select.value) {
+                atualizarTaxaEntregaSelectLocal();
+            } else {
+                deliveryFee = 0;
+                atualizarTaxaEntregaInfo();
+            }
+        }
+
+        function resetBairroUI() {
+            const busca = document.getElementById('bairroBusca');
+            const sel = document.getElementById('deliveryNeighborhood');
+            if (busca) busca.value = '';
+            if (sel && sel.tagName === 'SELECT') sel.value = '';
+            fecharBairroLista();
+            const box = document.getElementById('bairroForaBox');
+            if (box) box.style.display = 'none';
+        }
+
+        document.addEventListener('click', function (e) {
+            const picker = document.getElementById('bairroPicker');
+            if (picker && !picker.contains(e.target)) fecharBairroLista();
+        });
 
         function atualizarTaxaEntregaSelectLocal() {
             const select = document.getElementById('deliveryNeighborhood');
@@ -3858,7 +4502,7 @@ if (count($enderecoParts) > 2) {
                     if (foiCriadoAgora) {
                         // Cliente foi criado automaticamente - deixar campos vazios para o usuário preencher
                         document.getElementById('customerName').value = '';
-                        document.getElementById('customerEmail').value = '';
+                        { const _em = document.getElementById('customerEmail'); if (_em) _em.value = ''; }
                         const cpfField = document.getElementById('customerCpf');
                         if (cpfField) {
                             cpfField.value = '';
@@ -3869,7 +4513,7 @@ if (count($enderecoParts) > 2) {
                     } else {
                         // Cliente já existia - preencher campos com dados existentes
                         document.getElementById('customerName').value = data.cliente.nome || '';
-                        document.getElementById('customerEmail').value = data.cliente.email || '';
+                        { const _em = document.getElementById('customerEmail'); if (_em) _em.value = data.cliente.email || ''; }
                         const cpfField = document.getElementById('customerCpf');
                         if (cpfField) {
                             cpfField.value = data.cliente.cpf || '';
@@ -3983,8 +4627,8 @@ if (count($enderecoParts) > 2) {
             }
             
             const nome = document.getElementById('customerName').value.trim();
-            const email = document.getElementById('customerEmail').value.trim();
-            const cpf = document.getElementById('customerCpf').value.trim();
+            const email = (document.getElementById('customerEmail')?.value || '').trim();
+            const cpf = (document.getElementById('customerCpf')?.value || '').trim();
             
             // Don't update if name is empty (exceto se o nome inicial for 'Cliente')
             const nomeAtual = clienteData.nome || '';
@@ -4229,6 +4873,7 @@ if (count($enderecoParts) > 2) {
             
             // Hide address form (user selected from saved addresses)
             document.getElementById('enderecoSection').style.display = 'none';
+            resetBairroUI();
             
             // Fill hidden fields with selected address data
             const endereco = clienteEnderecos[index];
@@ -4283,10 +4928,11 @@ if (count($enderecoParts) > 2) {
             document.getElementById('deliveryCEP').value = '';
             document.getElementById('deliveryEstado').value = '';
             document.getElementById('enderecoSelecionado').value = '';
+            resetBairroUI();
             deliveryFee = 0;
             atualizarTaxaEntregaInfo();
         }
-        
+
         async function adicionarEndereco() {
             const address = document.getElementById('deliveryAddress').value.trim();
             const city = document.getElementById('deliveryCity').value.trim();
@@ -4295,7 +4941,20 @@ if (count($enderecoParts) > 2) {
                 showToast('Por favor, preencha pelo menos o endereço e a cidade.', 'info');
                 return;
             }
-            
+
+            const bairroEl = document.getElementById('deliveryNeighborhood');
+            if (bairroEl && bairroEl.tagName === 'SELECT') {
+                if (bairroEl.value === '__fora__') {
+                    showToast('Seu bairro não está na lista. Fale com o estabelecimento pelo botão de WhatsApp.', 'info');
+                    document.getElementById('bairroForaBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    return;
+                }
+                if (!bairroEl.value) {
+                    showToast('Por favor, selecione seu bairro.', 'info');
+                    return;
+                }
+            }
+
             // Cliente já foi criado quando inseriu o telefone, não precisa validar novamente
             
             const btn = document.getElementById('btnAdicionarEndereco');
@@ -4569,12 +5228,21 @@ if (count($enderecoParts) > 2) {
                             <span><strong>Pagamento:</strong></span>
                             <span>${formaPagamentoDetalhada}</span>
                         </div>
-                        ${trocoPara && formaPagamentoDetalhada === 'Dinheiro' ? `
+                        ${formaPagamentoDetalhada === 'Dinheiro' ? (trocoPara ? `
                             <div class="d-flex justify-content-between mb-2">
                                 <span>Troco para:</span>
                                 <span>R$ ${trocoPara.toFixed(2).replace('.', ',')}</span>
                             </div>
-                        ` : ''}
+                            <div class="d-flex justify-content-between mb-2">
+                                <span>Você recebe de troco:</span>
+                                <span>R$ ${Math.max(trocoPara - totalValue, 0).toFixed(2).replace('.', ',')}</span>
+                            </div>
+                        ` : `
+                            <div class="d-flex justify-content-between mb-2">
+                                <span>Troco:</span>
+                                <span>Não precisa</span>
+                            </div>
+                        `) : ''}
                     </div>
                 `;
             }
@@ -4635,8 +5303,8 @@ if (count($enderecoParts) > 2) {
             // Obter dados do formulário
             const customerNameValue = document.getElementById('customerName').value.trim();
             const customerPhoneValue = document.getElementById('customerPhone').value.trim();
-            const customerEmailValue = document.getElementById('customerEmail').value.trim();
-            const customerCpfValue = document.getElementById('customerCpf').value.trim();
+            const customerEmailValue = (document.getElementById('customerEmail')?.value || '').trim();
+            const customerCpfValue = (document.getElementById('customerCpf')?.value || '').trim();
             
             // Validar dados básicos
             if (!customerNameValue || !customerPhoneValue) {
@@ -4654,9 +5322,9 @@ if (count($enderecoParts) > 2) {
                     icon: 'warning'
                 }).then(() => {
                     if (!customerEmailValue) {
-                        document.getElementById('customerEmail').focus();
+                        document.getElementById('customerEmail')?.focus();
                     } else {
-                        document.getElementById('customerCpf').focus();
+                        document.getElementById('customerCpf')?.focus();
                     }
                 });
                 restorePaymentButtons();
@@ -4892,8 +5560,8 @@ if (count($enderecoParts) > 2) {
             
             const customerName = document.getElementById('customerName').value.trim();
             const customerPhone = document.getElementById('customerPhone').value.trim();
-            const customerEmail = document.getElementById('customerEmail').value.trim();
-            const customerCpf = document.getElementById('customerCpf').value.trim();
+            const customerEmail = (document.getElementById('customerEmail')?.value || '').trim();
+            const customerCpf = (document.getElementById('customerCpf')?.value || '').trim();
             
             // Hide any previous errors
             const errorDiv = document.getElementById('checkoutError');
@@ -4927,9 +5595,9 @@ if (count($enderecoParts) > 2) {
             // Just ensure field is not marked as invalid
             if (customerCpf && customerCpf.trim()) {
                 if (cpfRequiredMsg) cpfRequiredMsg.style.display = 'none';
-                document.getElementById('customerCpf').classList.remove('is-invalid');
+                document.getElementById('customerCpf')?.classList.remove('is-invalid');
             } else {
-                document.getElementById('customerCpf').classList.remove('is-invalid');
+                document.getElementById('customerCpf')?.classList.remove('is-invalid');
             }
             
             // Get delivery type from cart (inside cartItems) or fallback to sidebar
@@ -6219,6 +6887,425 @@ if (count($enderecoParts) > 2) {
                 });
             });
         });
+    </script>
+
+    <!-- Detalhe do produto -->
+    <div class="mm-ov" id="mmOv" inert>
+        <div class="mm-sheet" role="dialog" aria-modal="true" aria-labelledby="mmShName">
+            <button type="button" class="mm-sh-close" id="mmShClose" aria-label="Fechar"><i class="ph-bold ph-x"></i></button>
+            <div class="mm-sh-hero" id="mmShHero"></div>
+            <div class="mm-sh-body" id="mmShBody"></div>
+            <div class="mm-sh-foot">
+                <div class="mm-qty">
+                    <button type="button" id="mmQtyMinus" aria-label="Diminuir"><i class="ph-bold ph-minus"></i></button>
+                    <span id="mmQty">1</span>
+                    <button type="button" id="mmQtyPlus" aria-label="Aumentar"><i class="ph-bold ph-plus"></i></button>
+                </div>
+                <button type="button" class="mm-confirm" id="mmConfirm"><span>Adicionar</span><span id="mmConfirmTotal"></span></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Barra do pedido -->
+    <button type="button" class="mm-cartbar" id="mmCartBar" onclick="toggleSidebar()">
+        <span class="mm-cb-n" id="mmCbN">0</span>
+        <span class="mm-cb-l"><i class="ph-fill ph-shopping-bag"></i>Ver pedido</span>
+        <span id="mmCbTotal">R$ 0,00</span>
+    </button>
+
+    <script>
+    (function () {
+        const MM_CATS = <?php echo json_encode($mmCategorias, $mmJsonFlags); ?>;
+        const MM_PROMO = <?php echo json_encode($mmPromocoes, $mmJsonFlags); ?>;
+        const MM_TOP = <?php echo json_encode($mmMaisVendidos, $mmJsonFlags); ?>;
+        const MM_URL = 'mvc/ajax/produtos_cardapio_online.php?action=buscar_produto&tenant_id=<?php echo (int)$tenantId; ?>&filial_id=<?php echo (int)$filialId; ?>&produto_id=';
+
+        const $ = (id) => document.getElementById(id);
+        const money = (v) => 'R$ ' + Number(v || 0).toFixed(2).replace('.', ',');
+        const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+        if (!$('menuModern')) return;
+
+        const byId = {};
+        MM_CATS.forEach(c => c.produtos.forEach(p => { byId[p.id] = p; }));
+        MM_PROMO.concat(MM_TOP).forEach(p => { if (!byId[p.id]) byId[p.id] = p; });
+
+        /* Sugestões do carrinho: promoções, depois o que falta no pedido (bebida, porção, doce), depois os mais vendidos. */
+        const GRUPOS_UPSELL = [
+            { re: /bebida|refri|suco|cerveja|agua|drink/ },
+            { re: /porc|acompanh|batata|entrada/ },
+            { re: /doce|sobremesa|sorvete|sundae|pudim/ }
+        ];
+        window.mmSugestoes = function (limite) {
+            const noCarrinho = new Set(cart.map(it => it.id));
+            const catsNoCarrinho = cart.map(it => byId[it.id] ? norm(byId[it.id].categoria_nome) : '');
+            const out = [];
+            const poe = (p) => { if (p && !noCarrinho.has(p.id) && !out.some(o => o.id === p.id)) out.push(p); };
+            MM_PROMO.forEach(poe);
+            GRUPOS_UPSELL.forEach(g => {
+                if (catsNoCarrinho.some(c => g.re.test(c))) return;
+                const doTop = MM_TOP.find(p => g.re.test(norm(p.categoria_nome)) && !noCarrinho.has(p.id));
+                if (doTop) { poe(doTop); return; }
+                const cat = MM_CATS.find(c => g.re.test(norm(c.nome)) && c.produtos.some(p => !noCarrinho.has(p.id)));
+                if (cat) poe(cat.produtos.find(p => !noCarrinho.has(p.id)));
+            });
+            MM_TOP.forEach(poe);
+            return out.slice(0, limite || 3);
+        };
+
+        function preco(p) {
+            const promo = p.em_promocao && p.preco_promocional > 0;
+            return { promo, atual: promo ? p.preco_promocional : p.preco_normal, antigo: p.preco_normal };
+        }
+        function precoHtml(p) {
+            const x = preco(p);
+            return x.promo
+                ? '<s>' + money(x.antigo) + '</s><span class="mm-new">' + money(x.atual) + '</span>'
+                : money(x.atual);
+        }
+        // ilustração para produto sem foto (mesma regra do PHP: nome + categoria)
+        function arteDe(p) {
+            var t = (' ' + (p.categoria_nome || '') + ' ' + (p.nome || '') + ' ').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            var regras = [
+                ['pizza', ['pizza']],
+                ['drink', ['suco', 'refri', 'coca', 'guarana', 'fanta', 'sprite', 'agua', 'cerveja', 'chopp', 'vinho', 'drink', 'bebida', 'limonada', 'energetico', 'cafe', 'shake', 'vitamina', 'long neck', 'lata', 'heineken', 'brahma', 'skol', 'antarctica', 'itaipava', 'pepsi', 'h2o', 'soda', 'caipirinha', 'batida']],
+                ['cake', ['sobremesa', 'doce', 'sorvete', 'bolo', 'pudim', 'brownie', 'acai', 'torta', 'chocolate', 'mousse', 'picole', 'alfajor', 'bombom', 'trufa']],
+                ['fries', ['batata', 'porcao', 'porcoes', 'frita', 'isca', 'onion', 'pastel', 'coxinha', 'salgado', 'nuggets', 'mandioca', 'polenta', 'adicional', 'acompanhamento']],
+                ['burger', ['lanche', 'burger', 'hamburg', 'x-', 'xis', 'hot dog', 'hotdog', 'cachorro', 'sanduiche', 'combo', 'bauru', 'misto', 'pao', 'bacon', 'frango']]
+            ];
+            for (var i = 0; i < regras.length; i++) {
+                for (var j = 0; j < regras[i][1].length; j++) { if (t.indexOf(regras[i][1][j]) !== -1) return 'assets/img/arte/' + regras[i][0] + '.svg'; }
+            }
+            return 'assets/img/arte/prato.svg';
+        }
+        function semFoto(p) { return '<div class="mm-noimg"><img class="mm-arte" src="' + arteDe(p) + '" alt="" loading="lazy"></div>'; }
+        function imgHtml(p) {
+            if (!p.imagem) return semFoto(p);
+            window.__mmSemFoto = window.__mmSemFoto || {};
+            window.__mmSemFoto[p.id] = semFoto(p);
+            return '<img src="' + esc(p.imagem) + '" alt="" loading="lazy" onerror="this.outerHTML=window.__mmSemFoto[' + (+p.id || 0) + ']">';
+        }
+
+        /* ---------- lista ---------- */
+        function cardHtml(p) {
+            const x = preco(p);
+            return '<div class="mm-card" data-pid="' + p.id + '">'
+                + '<div class="mm-card-txt"><h4>' + esc(p.nome) + '</h4>'
+                + (p.descricao ? '<p>' + esc(p.descricao) + '</p>' : '')
+                + '<div class="mm-price">' + precoHtml(p) + '</div></div>'
+                + '<div class="mm-card-img">' + imgHtml(p) + (x.promo ? '<span class="mm-tag">PROMO</span>' : '')
+                + '<span class="mm-add" role="button" aria-label="Adicionar ao pedido"><i class="ph-bold ph-plus"></i></span></div></div>';
+        }
+        function miniHtml(p) {
+            const x = preco(p);
+            return '<div class="mm-mini" data-pid="' + p.id + '">'
+                + '<div class="mm-card-img">' + imgHtml(p) + (x.promo ? '<span class="mm-tag">PROMO</span>' : '')
+                + '<span class="mm-add" role="button" aria-label="Adicionar ao pedido"><i class="ph-bold ph-plus"></i></span></div>'
+                + '<h4>' + esc(p.nome) + '</h4><div class="mm-price">' + precoHtml(p) + '</div></div>';
+        }
+
+        const nav = $('mmNav'), content = $('mmContent'), search = $('mmSearch');
+        let current = null;
+
+        function buildNav() {
+            let html = '';
+            if (MM_PROMO.length || MM_TOP.length) {
+                html += '<button type="button" class="mm-chip fav" data-key="destaques"><span class="mm-chip-img"><i class="ph-fill ph-fire"></i></span><span class="mm-chip-label">Destaques</span></button>';
+            }
+            MM_CATS.forEach((c, i) => {
+                const style = c.imagem ? ' style="background-image:url(\'' + esc(c.imagem).replace(/'/g, '%27') + '\')"' : '';
+                html += '<button type="button" class="mm-chip" data-key="' + i + '"><span class="mm-chip-img"' + style + '>' + (c.imagem ? '' : '<i class="ph-duotone ph-fork-knife"></i>') + '</span><span class="mm-chip-label">' + esc(c.nome) + '</span></button>';
+            });
+            nav.innerHTML = html;
+        }
+
+        function carouselHtml(lista) {
+            return '<div class="mm-carousel"><button type="button" class="mm-car-btn prev" aria-label="Anterior"><i class="ph-bold ph-caret-left"></i></button>'
+                + '<div class="mm-hscroll mm-drag">' + lista.map(miniHtml).join('') + '</div>'
+                + '<button type="button" class="mm-car-btn next" aria-label="Próximo"><i class="ph-bold ph-caret-right"></i></button></div>';
+        }
+
+        /* Carrossel em loop infinito: duplica a lista antes e depois e gira sozinho (pausa ao encostar/tocar). */
+        const carrosseis = [];
+        const SEM_ANIMACAO = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        function pararCarrosseis() { carrosseis.splice(0).forEach(fn => fn()); }
+        function iniciarCarrossel(wrap) {
+            const sc = wrap.querySelector('.mm-hscroll');
+            const itens = Array.from(sc.children);
+            if (!itens.length) return;
+            const gap = parseFloat(getComputedStyle(sc).columnGap) || 12;
+            const largura = itens.reduce((w, el) => w + el.offsetWidth + gap, 0);
+            if (largura <= sc.clientWidth + 8) { wrap.querySelectorAll('.mm-car-btn').forEach(b => b.remove()); return; }
+
+            const copia = (el) => { const c = el.cloneNode(true); c.setAttribute('aria-hidden', 'true'); return c; };
+            const antes = document.createDocumentFragment();
+            itens.forEach(el => antes.appendChild(copia(el)));
+            const primeiroOriginal = itens[0];
+            sc.insertBefore(antes, primeiroOriginal);
+            itens.forEach(el => sc.appendChild(copia(el)));
+            const volta = () => primeiroOriginal.offsetLeft - sc.firstElementChild.offsetLeft;
+            let setW = volta();
+            let pos = setW;
+            sc.scrollLeft = pos;
+
+            let preso = false, retomaEm = 0, visivel = true, raf = 0, ultimo = performance.now();
+            const VELOCIDADE = 38; // px por segundo
+            const pausar = (ms) => { retomaEm = performance.now() + ms; };
+            const quadro = (agora) => {
+                const dt = Math.min(agora - ultimo, 64) / 1000;
+                ultimo = agora;
+                if (visivel && !SEM_ANIMACAO && !preso && agora >= retomaEm) { pos += VELOCIDADE * dt; sc.scrollLeft = pos; }
+                else pos = sc.scrollLeft;
+                if (sc.scrollLeft >= setW * 2) { sc.scrollLeft -= setW; pos = sc.scrollLeft; }
+                else if (sc.scrollLeft < 1) { sc.scrollLeft += setW; pos = sc.scrollLeft; }
+                raf = requestAnimationFrame(quadro);
+            };
+            raf = requestAnimationFrame(quadro);
+
+            const io = ('IntersectionObserver' in window) ? new IntersectionObserver(es => { visivel = es[0].isIntersecting; }) : null;
+            if (io) io.observe(sc);
+            sc.addEventListener('mouseenter', () => { preso = true; });
+            sc.addEventListener('mouseleave', () => { preso = false; pausar(700); });
+            sc.addEventListener('touchstart', () => { preso = true; }, { passive: true });
+            const soltou = () => { preso = false; pausar(2500); };
+            sc.addEventListener('touchend', soltou, { passive: true });
+            sc.addEventListener('touchcancel', soltou, { passive: true });
+            wrap._girar = (dir) => {
+                const passo = (itens[0].offsetWidth + gap) * 2;
+                pausar(3500);
+                sc.scrollBy({ left: dir * passo, behavior: 'smooth' });
+            };
+            carrosseis.push(() => { cancelAnimationFrame(raf); if (io) io.disconnect(); });
+        }
+
+        function render(key) {
+            pararCarrosseis();
+            if (key === 'destaques') {
+                let html = '';
+                if (MM_PROMO.length) html += '<div class="mm-section"><div class="mm-title"><i class="ph-fill ph-tag" style="color:#e11d74"></i> Promoções do dia</div>' + carouselHtml(MM_PROMO) + '</div>';
+                if (MM_TOP.length) html += '<div class="mm-section"><div class="mm-title"><i class="ph-fill ph-fire" style="color:#f08c00"></i> Mais vendidos</div>' + carouselHtml(MM_TOP) + '</div>';
+                content.innerHTML = html;
+                refreshBadges();
+                content.querySelectorAll('.mm-carousel').forEach(iniciarCarrossel);
+                return;
+            }
+            const c = MM_CATS[key];
+            if (!c) { content.innerHTML = '<div class="mm-empty">Categoria indisponível.</div>'; return; }
+            content.innerHTML = '<div class="mm-title">' + esc(c.nome) + ' <small>' + c.produtos.length + (c.produtos.length === 1 ? ' item' : ' itens') + '</small></div>'
+                + '<div class="mm-grid">' + c.produtos.map(cardHtml).join('') + '</div>';
+            refreshBadges();
+        }
+
+        function select(key, user) {
+            current = String(key);
+            nav.querySelectorAll('.mm-chip').forEach(b => b.classList.toggle('active', b.dataset.key === current));
+            render(current === 'destaques' ? 'destaques' : parseInt(current, 10));
+            const active = nav.querySelector('.mm-chip.active');
+            if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest', inline: 'center', behavior: user ? 'smooth' : 'auto' });
+            if (user) {
+                const top = $('menuModern').getBoundingClientRect().top + window.scrollY - 8;
+                if (window.scrollY > top) window.scrollTo({ top: top, behavior: 'smooth' });
+            }
+        }
+
+        nav.addEventListener('click', (e) => {
+            const b = e.target.closest('.mm-chip');
+            if (!b) return;
+            search.value = '';
+            select(b.dataset.key, true);
+        });
+        function qtdNoCarrinho(id) {
+            return cart.reduce((n, it) => n + (it.id === id ? (it.quantity || 1) : 0), 0);
+        }
+        function pintarBotao(btn) {
+            const card = btn.closest('[data-pid]');
+            if (!card) return;
+            const n = qtdNoCarrinho(parseInt(card.dataset.pid, 10));
+            btn.innerHTML = n > 0 ? '<span class="n">' + n + '</span>' : '<i class="ph-bold ph-plus"></i>';
+            btn.setAttribute('aria-label', n > 0 ? n + ' no pedido, adicionar mais' : 'Adicionar ao pedido');
+        }
+        function refreshBadges() {
+            content.querySelectorAll('.mm-add').forEach(b => { if (!b.classList.contains('ok')) pintarBotao(b); });
+        }
+        function adicionarDireto(p, btn) {
+            addToCart(p);
+            btn.classList.add('ok');
+            btn.innerHTML = '<i class="ph-bold ph-check"></i>';
+            if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
+            const bar = $('mmCartBar');
+            bar.classList.remove('pop'); void bar.offsetWidth; bar.classList.add('pop');
+            setTimeout(() => { btn.classList.remove('ok'); pintarBotao(btn); }, 650);
+        }
+        content.addEventListener('click', (e) => {
+            const seta = e.target.closest('.mm-car-btn');
+            if (seta) {
+                const wrap = seta.closest('.mm-carousel');
+                if (wrap && wrap._girar) wrap._girar(seta.classList.contains('next') ? 1 : -1);
+                return;
+            }
+            const el = e.target.closest('[data-pid]');
+            if (!el || !byId[el.dataset.pid]) return;
+            const btn = e.target.closest('.mm-add');
+            if (btn) { e.stopPropagation(); adicionarDireto(byId[el.dataset.pid], btn); return; }
+            openSheet(byId[el.dataset.pid]);
+        });
+
+        search.addEventListener('input', () => {
+            const q = norm(search.value.trim());
+            pararCarrosseis();
+            if (!q) { select(current || 'destaques'); return; }
+            nav.querySelectorAll('.mm-chip').forEach(b => b.classList.remove('active'));
+            const found = [];
+            MM_CATS.forEach(c => c.produtos.forEach(p => { if (norm(p.nome).includes(q) || norm(p.descricao).includes(q) || norm(c.nome).includes(q)) found.push(p); }));
+            content.innerHTML = '<div class="mm-title">Resultados <small>' + found.length + '</small></div>'
+                + (found.length ? '<div class="mm-grid">' + found.map(cardHtml).join('') + '</div>' : '<div class="mm-empty"><i class="ph-duotone ph-magnifying-glass"></i>Nada encontrado para "' + esc(search.value.trim()) + '".</div>');
+            refreshBadges();
+        });
+
+        /* ---------- detalhe do produto ---------- */
+        const ov = $('mmOv'), body = $('mmShBody'), hero = $('mmShHero');
+        const cache = {};
+        let S = null;
+
+        function unit() {
+            if (!S) return 0;
+            let v = preco(S.p).atual;
+            S.ings.forEach(i => { if (i.sel && !i.orig) v += i.preco; });
+            return v;
+        }
+        function refreshTotals() {
+            $('mmQty').textContent = S.qty;
+            $('mmQtyMinus').disabled = S.qty <= 1;
+            $('mmConfirmTotal').textContent = money(unit() * S.qty);
+        }
+        function rowHtml(i, idx) {
+            return '<label class="mm-row' + (i.orig && !i.sel ? ' off' : '') + '" data-i="' + idx + '"><span class="mm-row-name">' + esc(i.nome) + '</span>'
+                + (!i.orig && i.preco > 0 ? '<span class="mm-row-price">+ ' + money(i.preco) + '</span>' : '')
+                + '<input type="checkbox" class="mm-switch"' + (i.sel ? ' checked' : '') + '></label>';
+        }
+        function renderIngs() {
+            const orig = S.ings.map((i, idx) => [i, idx]).filter(x => x[0].orig);
+            const extra = S.ings.map((i, idx) => [i, idx]).filter(x => !x[0].orig);
+            let html = '';
+            if (orig.length) html += '<div class="mm-ing-h">Ingredientes <small>desligue para tirar</small></div>' + orig.map(x => rowHtml(x[0], x[1])).join('');
+            if (extra.length) {
+                const LIM = 6, many = extra.length > LIM;
+                html += '<div class="mm-ing-h">Adicionais <small>ligue para incluir</small></div><div id="mmExtras">'
+                    + extra.map((x, k) => (many && k >= LIM && !S.showAll ? '' : rowHtml(x[0], x[1]))).join('') + '</div>'
+                    + (many && !S.showAll ? '<button type="button" class="mm-more" id="mmMore">Ver todos os adicionais (' + extra.length + ')</button>' : '');
+            }
+            body.querySelector('#mmIngs').innerHTML = html;
+        }
+
+        function openSheet(p) {
+            S = { p: p, ings: [], qty: 1, showAll: false };
+            const x = preco(p);
+            hero.style.backgroundImage = p.imagem ? 'url("' + String(p.imagem).replace(/"/g, '%22') + '")' : '';
+            hero.innerHTML = p.imagem ? '' : '<i class="ph-duotone ph-fork-knife"></i>';
+            body.innerHTML = '<h3 id="mmShName">' + esc(p.nome) + '</h3>'
+                + (p.descricao ? '<p class="mm-sh-desc">' + esc(p.descricao) + '</p>' : '')
+                + '<div class="mm-sh-price">' + precoHtml(p) + '</div>'
+                + '<div id="mmIngs"><div class="mm-skel"></div><div class="mm-skel"></div><div class="mm-skel"></div></div>';
+            body.scrollTop = 0;
+            refreshTotals();
+            ov.inert = false;
+            ov.classList.add('open');
+            document.body.classList.add('mm-lock');
+            try { trackPixelEvent('ViewContent', { content_name: p.nome, content_category: p.categoria_nome || '', content_ids: [String(p.id)], value: x.atual }); } catch (e) {}
+            loadIngs(p);
+        }
+
+        async function loadIngs(p) {
+            let data = cache[p.id];
+            if (!data) {
+                try {
+                    const r = await fetch(MM_URL + encodeURIComponent(p.id));
+                    const j = await r.json();
+                    data = j && j.success ? j : { ingredientes: [], todos_ingredientes: [] };
+                } catch (e) { data = { ingredientes: [], todos_ingredientes: [] }; }
+                cache[p.id] = data;
+            }
+            if (!S || S.p.id !== p.id) return;
+            const origIds = new Set((data.ingredientes || []).map(i => String(i.id)));
+            // O servidor decide o que é adicional (marcação do dono ou regra automática); aqui só tiramos inativos e repetidos.
+            const vistos = new Set();
+            const extras = (data.todos_ingredientes || []).filter(i => {
+                if (origIds.has(String(i.id)) || i.ativo === false) return false;
+                const valor = parseFloat(i.preco_adicional || 0);
+                if (i.oferecer_adicional_efetivo === false) return false;
+                if (i.oferecer_adicional_efetivo === undefined && !(valor > 0) && String(i.tipo || '').toLowerCase() === 'complemento') return false;
+                const chave = norm(i.nome) + '|' + valor;
+                if (vistos.has(chave)) return false;
+                vistos.add(chave);
+                return true;
+            });
+            S.ings = (data.ingredientes || []).map(i => ({ id: Number(i.id), nome: i.nome, preco: parseFloat(i.preco_adicional || 0), orig: true, sel: true }))
+                .concat(extras.map(i => ({ id: Number(i.id), nome: i.nome, preco: parseFloat(i.preco_adicional || 0), orig: false, sel: false })));
+            if (S.ings.length) renderIngs(); else body.querySelector('#mmIngs').innerHTML = '';
+            refreshTotals();
+        }
+
+        function closeSheet() {
+            if (ov.contains(document.activeElement)) document.activeElement.blur();
+            ov.classList.remove('open');
+            ov.inert = true;
+            document.body.classList.remove('mm-lock');
+            S = null;
+        }
+
+        body.addEventListener('change', (e) => {
+            const row = e.target.closest('.mm-row');
+            if (!row || !S) return;
+            const i = S.ings[parseInt(row.dataset.i, 10)];
+            i.sel = e.target.checked;
+            row.classList.toggle('off', i.orig && !i.sel);
+            refreshTotals();
+        });
+        body.addEventListener('click', (e) => {
+            if (e.target.id === 'mmMore' && S) { S.showAll = true; renderIngs(); }
+        });
+        $('mmQtyMinus').addEventListener('click', () => { if (S && S.qty > 1) { S.qty--; refreshTotals(); } });
+        $('mmQtyPlus').addEventListener('click', () => { if (S && S.qty < 99) { S.qty++; refreshTotals(); } });
+        $('mmShClose').addEventListener('click', closeSheet);
+        ov.addEventListener('click', (e) => { if (e.target === ov) closeSheet(); });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S) closeSheet(); });
+
+        $('mmConfirm').addEventListener('click', () => {
+            if (!S) return;
+            const p = S.p;
+            const adicionados = S.ings.filter(i => !i.orig && i.sel).map(i => ({ id: i.id, nome: i.nome, preco_adicional: i.preco }));
+            const removidos = S.ings.filter(i => i.orig && !i.sel).map(i => ({ id: i.id, nome: i.nome, preco_adicional: i.preco }));
+            const preco_final = unit();
+            const existente = cart.find(it => it.id === p.id
+                && JSON.stringify(it.ingredientes_adicionados || []) === JSON.stringify(adicionados)
+                && JSON.stringify(it.ingredientes_removidos || []) === JSON.stringify(removidos)
+                && (!it.observacao || !it.observacao.trim()));
+            if (existente) existente.quantity += S.qty;
+            else cart.push({ id: p.id, nome: p.nome, preco_normal: preco_final, quantity: S.qty, ingredientes_adicionados: adicionados, ingredientes_removidos: removidos, observacao: '' });
+            try { trackPixelEvent('AddToCart', { content_name: p.nome, content_category: p.categoria_nome || 'Geral', content_ids: [String(p.id)], value: preco_final, num_items: S.qty }); } catch (e) {}
+            updateCart();
+            closeSheet();
+            showToast('Adicionado ao pedido', 'success');
+        });
+
+        /* ---------- barra do pedido ---------- */
+        function updateBar() {
+            const n = cart.reduce((s, it) => s + (it.quantity || 1), 0);
+            const total = cart.reduce((s, it) => s + parseFloat(it.preco_normal || 0) * (it.quantity || 1), 0);
+            $('mmCbN').textContent = n;
+            $('mmCbTotal').textContent = money(total);
+            $('mmCartBar').classList.toggle('show', n > 0);
+            document.body.classList.toggle('mm-has-cart', n > 0);
+            refreshBadges();
+        }
+        const baseUpdateCartUI = window.updateCartUI;
+        window.updateCartUI = function () { baseUpdateCartUI.apply(this, arguments); updateBar(); };
+
+        buildNav();
+        select(nav.querySelector('.mm-chip') ? nav.querySelector('.mm-chip').dataset.key : 0);
+        window.updateCartUI();
+    })();
     </script>
 </body>
 </html>

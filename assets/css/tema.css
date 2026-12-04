@@ -1,0 +1,430 @@
+/* ============================================================
+   Divino Sys — tema do sistema (telas internas)
+   Carregado por system/Tema.php depois do CSS de cada tela,
+   por isso tudo aqui usa "body.ds-app" para ter prioridade.
+   A cor da marca (--ds-brand*) é definida por Tema.php.
+   ============================================================ */
+
+:root {
+    --ds-brand: #d9480f;
+    --ds-brand-rgb: 217, 72, 15;
+    --ds-brand-600: #b93a0b;
+    --ds-brand-700: #8f2c08;
+    --ds-brand-100: #ffe0cc;
+    --ds-brand-50: #fff1e6;
+    --ds-bg: #faf7f2;
+    --ds-surface: #ffffff;
+    --ds-ink: #1c1612;
+    --ds-ink-2: #4a3f36;
+    --ds-muted: #7a6f66;
+    --ds-line: #ece5dc;
+    --ds-radius: 18px;
+    --ds-radius-md: 14px;
+    --ds-radius-sm: 10px;
+    --ds-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 8px 24px rgba(16, 24, 40, .06);
+    --ds-shadow-lg: 0 18px 50px rgba(16, 24, 40, .14);
+    --ds-font: 'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --ds-font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+
+    --bs-primary: var(--ds-brand);
+    --bs-primary-rgb: var(--ds-brand-rgb);
+    --bs-link-color: var(--ds-brand-600);
+    --bs-link-hover-color: var(--ds-brand-700);
+    --bs-body-font-family: var(--ds-font);
+    --bs-body-color: var(--ds-ink);
+    --bs-border-color: var(--ds-line);
+    --bs-border-radius: 12px;
+    --bs-border-radius-lg: 16px;
+}
+
+/* ---------- base ---------- */
+body.ds-app {
+    background: var(--ds-bg);
+    color: var(--ds-ink);
+    font-family: var(--ds-font);
+    font-size: .95rem;
+    -webkit-font-smoothing: antialiased;
+}
+body.ds-app :where(a:not(.btn):not(.nav-link):not(.dropdown-item)) { color: var(--ds-brand-600); }
+body.ds-app :where(a:not(.btn):not(.nav-link):not(.dropdown-item)):hover { color: var(--ds-brand-700); }
+body.ds-app .text-muted { color: var(--ds-muted) !important; }
+:where(body.ds-app) :where(h1, h2, h3, h4, h5, h6) { color: var(--ds-ink); letter-spacing: -.01em; }
+body.ds-app ::selection { background: rgba(var(--ds-brand-rgb), .22); }
+body.ds-app :focus-visible { outline: 3px solid rgba(var(--ds-brand-rgb), .35); outline-offset: 2px; }
+body.ds-app * { scrollbar-width: thin; scrollbar-color: #d9cfc2 transparent; }
+
+/* ---------- menu lateral: reforço contra estilos antigos escritos dentro de cada tela ---------- */
+body.ds-app .sidebar { background: linear-gradient(180deg, #1c1612 0%, #14100d 100%); border-right-color: #2a2019; box-shadow: none; }
+body.ds-app .sidebar.collapsed:hover, body.ds-app .sidebar.collapsed:focus-within { box-shadow: 18px 0 50px rgba(16, 24, 40, .14); }
+body.ds-app .sidebar .nav-link { margin: 0; transform: none; color: #b9ab9b; }
+body.ds-app .sidebar .nav-link:hover { color: #fff; background: rgba(255,255,255,.06); }
+body.ds-app .sidebar .nav-link.active { color: var(--ds-brand-hi); background: rgba(var(--ds-brand-rgb),.16); }
+body.ds-app .sidebar .nav-link i { margin: 0; }
+body.ds-app .sidebar .nav-link.nav-cta, body.ds-app .sidebar .nav-link.nav-cta:hover { color: #fff; }
+
+/* ---------- área de conteúdo ---------- */
+body.ds-app .container-fluid { padding-left: 0; padding-right: 0; }
+body.ds-app .container-fluid > .row { margin-left: 0; margin-right: 0; }
+body.ds-app .main-content { padding: 1.75rem 2rem; background: transparent; }
+body.ds-app .main-content .content-wrapper { padding: 0; }
+body.ds-app .main-content > .container, body.ds-app .main-content > .container-fluid { padding-left: 0; padding-right: 0; }
+
+/* cabeçalho de cada tela (a maioria usa .header) */
+body.ds-app .header {
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-line);
+    border-radius: var(--ds-radius);
+    box-shadow: var(--ds-shadow);
+    padding: 1.35rem 1.6rem;
+    margin-bottom: 1.5rem;
+}
+body.ds-app .header h1, body.ds-app .header h2, body.ds-app .header h3 {
+    font-family: var(--ds-font-display);
+    font-weight: 700;
+    font-size: 1.7rem;
+    line-height: 1.15;
+    letter-spacing: -.02em;
+    color: var(--ds-ink);
+}
+body.ds-app .header h1 i, body.ds-app .header h2 i, body.ds-app .header h3 i {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; margin-right: .6rem !important;
+    border-radius: 12px; font-size: 1rem;
+    background: var(--ds-brand-50); color: var(--ds-brand);
+}
+body.ds-app .header p { color: var(--ds-muted); }
+body.ds-app .user-avatar { background: var(--ds-brand) !important; box-shadow: 0 6px 14px rgba(var(--ds-brand-rgb), .3); }
+
+/* ---------- superfícies ---------- */
+body.ds-app .card,
+body.ds-app .mesa-selector,
+body.ds-app .produtos-grid,
+body.ds-app .carrinho,
+body.ds-app .kanban-column,
+body.ds-app .filter-section,
+body.ds-app .quick-actions,
+body.ds-app .financial-card,
+body.ds-app .info-card,
+body.ds-app .alert-card,
+body.ds-app .cliente-card {
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-line);
+    border-radius: var(--ds-radius);
+    box-shadow: var(--ds-shadow);
+}
+body.ds-app .card-header { background: transparent; border-bottom: 1px solid var(--ds-line); font-weight: 600; padding: 1rem 1.25rem; }
+body.ds-app .card-body { padding: 1.25rem; }
+body.ds-app .card-footer { background: transparent; border-top: 1px solid var(--ds-line); }
+body.ds-app .quick-actions h5, body.ds-app .quick-actions h4 { font-family: var(--ds-font-display); font-weight: 700; }
+
+/* indicadores (dashboard, pedidos, clientes) */
+body.ds-app .stats-card {
+    position: relative;
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-line);
+    border-left: 1px solid var(--ds-line) !important;
+    border-radius: var(--ds-radius);
+    box-shadow: var(--ds-shadow);
+    padding: 1.2rem 1.3rem;
+    transition: transform .18s ease, box-shadow .18s ease;
+}
+body.ds-app .stats-card:hover { transform: translateY(-2px); box-shadow: var(--ds-shadow-lg); }
+body.ds-app .stats-icon {
+    width: 46px !important; height: 46px !important; border-radius: 14px !important;
+    background: var(--ds-brand-50) !important; color: var(--ds-brand) !important;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 1.15rem !important;
+    box-shadow: none !important;
+}
+body.ds-app .stats-icon i { color: var(--ds-brand) !important; }
+body.ds-app .stats-number { font-family: var(--ds-font-display); font-weight: 700; font-size: 1.85rem; color: var(--ds-ink) !important; letter-spacing: -.02em; }
+body.ds-app .stats-label { color: var(--ds-muted) !important; font-weight: 600; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; }
+
+/* ---------- botões ---------- */
+body.ds-app .btn { border-radius: 12px; font-weight: 600; padding: .55rem 1.05rem; transition: all .16s ease; }
+body.ds-app .btn-sm { border-radius: 10px; padding: .35rem .75rem; }
+body.ds-app .btn-lg { border-radius: 14px; padding: .8rem 1.4rem; }
+body.ds-app .btn-primary {
+    --bs-btn-bg: var(--ds-brand); --bs-btn-border-color: var(--ds-brand); --bs-btn-color: #fff;
+    --bs-btn-hover-bg: var(--ds-brand-600); --bs-btn-hover-border-color: var(--ds-brand-600); --bs-btn-hover-color: #fff;
+    --bs-btn-active-bg: var(--ds-brand-700); --bs-btn-active-border-color: var(--ds-brand-700); --bs-btn-active-color: #fff;
+    --bs-btn-disabled-bg: var(--ds-brand); --bs-btn-disabled-border-color: var(--ds-brand);
+    background: var(--ds-brand); border-color: var(--ds-brand); color: #fff;
+    box-shadow: 0 6px 14px rgba(var(--ds-brand-rgb), .22);
+}
+body.ds-app .btn-primary:hover, body.ds-app .btn-primary:focus { background: var(--ds-brand-600); border-color: var(--ds-brand-600); color: #fff; transform: translateY(-1px); }
+body.ds-app .btn-outline-primary {
+    --bs-btn-color: var(--ds-brand); --bs-btn-border-color: var(--ds-brand);
+    --bs-btn-hover-bg: var(--ds-brand); --bs-btn-hover-border-color: var(--ds-brand); --bs-btn-hover-color: #fff;
+    --bs-btn-active-bg: var(--ds-brand-600); --bs-btn-active-border-color: var(--ds-brand-600);
+    color: var(--ds-brand); border-color: rgba(var(--ds-brand-rgb), .55); background: transparent;
+}
+body.ds-app .btn-outline-primary:hover { background: var(--ds-brand); border-color: var(--ds-brand); color: #fff; }
+body.ds-app .btn-outline-secondary { color: var(--ds-ink-2); border-color: #e0d6c9; background: #fff; }
+body.ds-app .btn-outline-secondary:hover { background: #f4eee6; border-color: #cbd3d9; color: var(--ds-ink); }
+body.ds-app .btn-success { background: #1e9e6a; border-color: #1e9e6a; }
+body.ds-app .btn-secondary { background: #ece5dc; border-color: #ece5dc; color: var(--ds-ink-2); }
+body.ds-app .btn-secondary:hover { background: #e2e7ea; border-color: #e2e7ea; color: var(--ds-ink); }
+body.ds-app .btn-danger, body.ds-app .btn-warning, body.ds-app .btn-info { box-shadow: none; }
+body.ds-app .bg-primary { background-color: var(--ds-brand) !important; }
+body.ds-app .text-primary { color: var(--ds-brand) !important; }
+body.ds-app .border-primary { border-color: var(--ds-brand) !important; }
+body.ds-app .table-primary { --bs-table-bg: var(--ds-brand-50); --bs-table-color: var(--ds-ink); --bs-table-border-color: var(--ds-brand-100); }
+
+/* ---------- formulários ---------- */
+body.ds-app .form-control, body.ds-app .form-select, body.ds-app .input-group-text {
+    border-radius: 12px; border: 1px solid #e4dacd; background-color: #fff; color: var(--ds-ink);
+    padding: .6rem .85rem; transition: border-color .15s ease, box-shadow .15s ease;
+}
+body.ds-app .form-control-sm, body.ds-app .form-select-sm { border-radius: 10px; padding: .35rem .65rem; }
+body.ds-app .form-control:focus, body.ds-app .form-select:focus {
+    border-color: var(--ds-brand); box-shadow: 0 0 0 4px rgba(var(--ds-brand-rgb), .14);
+}
+body.ds-app .form-label { font-weight: 600; font-size: .85rem; color: var(--ds-ink-2); }
+body.ds-app .form-check-input:checked { background-color: var(--ds-brand); border-color: var(--ds-brand); }
+body.ds-app .form-check-input:focus { box-shadow: 0 0 0 4px rgba(var(--ds-brand-rgb), .16); border-color: var(--ds-brand); }
+body.ds-app .form-switch .form-check-input { width: 2.5em; height: 1.35em; }
+body.ds-app .input-group > .form-control, body.ds-app .input-group > .form-select { border-radius: 12px; }
+body.ds-app .input-group > :not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+body.ds-app .input-group > :not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+
+/* ---------- tabelas ---------- */
+body.ds-app .table { --bs-table-bg: transparent; color: var(--ds-ink); border-color: var(--ds-line); }
+body.ds-app .table > :not(caption) > * > * { padding: .85rem 1rem; border-bottom-color: var(--ds-line); }
+body.ds-app .table thead th {
+    background: #faf6f0; color: var(--ds-muted); font-size: .72rem; font-weight: 700;
+    letter-spacing: .06em; text-transform: uppercase; border-bottom: 1px solid var(--ds-line);
+}
+body.ds-app .table-hover > tbody > tr:hover > * { background: var(--ds-brand-50); }
+body.ds-app .table-responsive { border-radius: var(--ds-radius-md); }
+
+/* ---------- selos, alertas, abas ---------- */
+body.ds-app .badge { border-radius: 999px; font-weight: 600; padding: .38em .7em; letter-spacing: .01em; }
+body.ds-app .badge.bg-primary { background: var(--ds-brand) !important; }
+body.ds-app .badge.bg-success { background: #1e9e6a !important; }
+body.ds-app .alert { border: 1px solid transparent; border-radius: 14px; }
+body.ds-app .alert-info { background: #eaf4fb; border-color: #cfe5f3; color: #1d5a82; }
+body.ds-app .alert-success { background: var(--ds-brand-50); border-color: var(--ds-brand-100); color: var(--ds-brand-700); }
+body.ds-app .nav-tabs { border-bottom: 1px solid var(--ds-line); gap: .25rem; }
+body.ds-app .nav-tabs .nav-link { border: 0; border-radius: 12px 12px 0 0; color: var(--ds-muted); font-weight: 600; padding: .7rem 1rem; }
+body.ds-app .nav-tabs .nav-link:hover { color: var(--ds-brand); background: var(--ds-brand-50); }
+body.ds-app .nav-tabs .nav-link.active { color: var(--ds-brand); background: transparent; box-shadow: inset 0 -3px 0 var(--ds-brand); }
+body.ds-app .nav-pills .nav-link { border-radius: 999px; color: var(--ds-ink-2); font-weight: 600; }
+body.ds-app .nav-pills .nav-link.active { background: var(--ds-brand); color: #fff; }
+body.ds-app .page-link { border-radius: 10px !important; margin: 0 2px; border-color: var(--ds-line); color: var(--ds-ink-2); }
+body.ds-app .page-item.active .page-link { background: var(--ds-brand); border-color: var(--ds-brand); color: #fff; }
+body.ds-app .progress { border-radius: 999px; background: #efe8de; }
+body.ds-app .progress-bar { background: var(--ds-brand); }
+body.ds-app .list-group-item { border-color: var(--ds-line); }
+body.ds-app .accordion-item { border-color: var(--ds-line); border-radius: var(--ds-radius-md) !important; overflow: hidden; margin-bottom: .5rem; }
+body.ds-app .accordion-button:not(.collapsed) { background: var(--ds-brand-50); color: var(--ds-brand-700); box-shadow: none; }
+
+/* ---------- janelas e menus ---------- */
+body.ds-app .modal-content { border: 0; border-radius: 22px; box-shadow: var(--ds-shadow-lg); overflow: hidden; }
+body.ds-app .modal-header { border-bottom: 1px solid var(--ds-line); padding: 1.1rem 1.4rem; background: #fff; color: var(--ds-ink); }
+body.ds-app .modal-header.bg-primary, body.ds-app .modal-header[class*="bg-"] { color: #fff; }
+body.ds-app .modal-title { font-family: var(--ds-font-display); font-weight: 700; }
+body.ds-app .modal-footer { border-top: 1px solid var(--ds-line); padding: 1rem 1.4rem; }
+body.ds-app .modal-backdrop.show { opacity: .45; }
+body.ds-app .dropdown-menu { border: 1px solid var(--ds-line); border-radius: 14px; box-shadow: var(--ds-shadow-lg); padding: .4rem; }
+body.ds-app .dropdown-item { border-radius: 10px; padding: .5rem .8rem; font-weight: 500; }
+body.ds-app .dropdown-item:hover, body.ds-app .dropdown-item.active { background: var(--ds-brand-50); color: var(--ds-brand-700); }
+body.ds-app .swal2-popup { border-radius: 22px; font-family: var(--ds-font); }
+body.ds-app .swal2-styled.swal2-confirm { background: var(--ds-brand) !important; border-radius: 12px; }
+body.ds-app .swal2-styled.swal2-cancel { border-radius: 12px; }
+
+/* ---------- painel: ações rápidas e mesas ---------- */
+body.ds-app .action-btn {
+    background: var(--ds-surface) !important; color: var(--ds-ink) !important; border: 1px solid var(--ds-line) !important;
+    border-radius: 16px !important; box-shadow: none !important; font-weight: 600; transition: all .16s ease;
+}
+body.ds-app .action-btn:hover { border-color: var(--ds-brand) !important; background: var(--ds-brand-50) !important; color: var(--ds-brand-700) !important; transform: translateY(-2px); }
+body.ds-app .action-btn i { color: var(--ds-brand) !important; }
+
+/* ---------- quadro de pedidos (kanban) ---------- */
+body.ds-app .kanban-column { background: #f1ebe2; box-shadow: none; padding: 1rem; }
+body.ds-app .column-header {
+    background: #fff !important; color: var(--ds-ink) !important; border: 1px solid var(--ds-line);
+    border-radius: 14px; box-shadow: none; text-align: left; display: flex; align-items: center; gap: .5rem;
+    font-weight: 700; padding: .8rem 1rem;
+}
+body.ds-app .column-header.pendente { box-shadow: inset 4px 0 0 #f59e0b; }
+body.ds-app .column-header.em_preparo { box-shadow: inset 4px 0 0 #3b82f6; }
+body.ds-app .column-header.pronto { box-shadow: inset 4px 0 0 var(--ds-brand); }
+body.ds-app .column-header.entregue { box-shadow: inset 4px 0 0 #7a6f66; }
+body.ds-app .column-header.cancelado { box-shadow: inset 4px 0 0 #ef4444; }
+body.ds-app .pedido-card {
+    background: #fff; border: 1px solid var(--ds-line); border-radius: 16px; box-shadow: 0 1px 2px rgba(16,24,40,.04);
+    transition: transform .16s ease, box-shadow .16s ease;
+}
+body.ds-app .pedido-card:hover { transform: translateY(-2px); box-shadow: var(--ds-shadow); }
+body.ds-app .pedido-valor, body.ds-app .pedido-numero { color: var(--ds-brand-600); }
+
+/* ---------- NOVO PEDIDO ---------- */
+body.ds-app .mesa-selector, body.ds-app .produtos-grid, body.ds-app .carrinho { padding: 1.35rem; }
+body.ds-app .mesa-selector h5, body.ds-app .produtos-grid h5, body.ds-app .carrinho h5 { font-family: var(--ds-font-display); font-weight: 700; font-size: 1.15rem; }
+body.ds-app .mesa-card {
+    background: #fff; border: 1.5px solid var(--ds-line); border-radius: 16px; box-shadow: none; padding: .85rem .6rem; text-align: center;
+    transition: all .16s ease; cursor: pointer;
+}
+body.ds-app .mesa-card:hover { border-color: var(--ds-brand); background: var(--ds-brand-50); transform: translateY(-2px); }
+body.ds-app .mesa-card.livre { border-color: var(--ds-line); }
+body.ds-app .mesa-card.ocupada { border-color: #f1c58b; background: #fff8ec; }
+body.ds-app .mesa-card.selecionada, body.ds-app .mesa-card.selected, body.ds-app .mesa-card.ativa {
+    border-color: var(--ds-brand); background: var(--ds-brand-50); box-shadow: 0 0 0 4px rgba(var(--ds-brand-rgb), .14);
+}
+body.ds-app .mesa-numero { font-weight: 700; color: var(--ds-ink); }
+body.ds-app .mesa-card .mesa-status { font-size: .78rem; font-weight: 600; }
+
+body.ds-app .search-box { position: relative; margin-bottom: 1rem; }
+body.ds-app .search-box input, body.ds-app #searchProdutos { padding-left: 2.6rem; background: #f4eee6; border-color: transparent; }
+body.ds-app .search-box i { color: var(--ds-muted); left: 1rem; }
+
+/* categorias em "pílulas" (geradas pela tela) */
+.ds-cats { display: flex; gap: .5rem; overflow-x: auto; padding: .1rem .1rem .9rem; margin: 0 0 .4rem; scrollbar-width: none; }
+.ds-cats::-webkit-scrollbar { display: none; }
+.ds-cat {
+    flex: 0 0 auto; border: 0; cursor: pointer; font: 600 .85rem var(--ds-font);
+    padding: .5rem 1rem; border-radius: 999px; background: #f1ebe2; color: var(--ds-ink-2);
+    transition: all .15s ease; white-space: nowrap;
+}
+.ds-cat:hover { background: var(--ds-brand-50); color: var(--ds-brand-700); }
+.ds-cat.ativa { background: var(--ds-brand); color: #fff; box-shadow: 0 6px 14px rgba(var(--ds-brand-rgb), .28); }
+body.ds-app .categoria-filter.ds-oculto { display: none; }
+
+body.ds-app .produto-card {
+    position: relative; height: 100%; background: #fff; border: 1px solid var(--ds-line); border-radius: 18px;
+    padding: .85rem; box-shadow: none; cursor: pointer; display: flex; flex-direction: column;
+    transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+}
+body.ds-app .produto-card:hover { transform: translateY(-3px); box-shadow: var(--ds-shadow-lg); border-color: rgba(var(--ds-brand-rgb), .4); }
+body.ds-app .produto-imagem {
+    width: 100%; height: 118px; object-fit: cover; border-radius: 14px; margin-bottom: .7rem; background: #f4eee6;
+}
+body.ds-app .produto-nome { font-weight: 700; font-size: .95rem; line-height: 1.25; margin-bottom: .2rem; color: var(--ds-ink); }
+body.ds-app .produto-preco { color: var(--ds-brand-600); font-weight: 800; font-size: 1.05rem; margin-bottom: .25rem; }
+body.ds-app .produto-categoria { font-size: .74rem; }
+body.ds-app .produto-botoes { margin-top: auto; padding-top: .5rem; }
+body.ds-app .produto-botoes .btn { font-size: .78rem; padding: .4rem .6rem; border-radius: 10px; }
+
+/* carrinho vira o painel "Meu pedido" */
+@media (min-width: 992px) {
+    body.ds-app .carrinho { position: sticky; top: 1.25rem; max-height: calc(100vh - 2.5rem); overflow-y: auto; }
+}
+body.ds-app .carrinho-item { background: #faf6f0; border: 1px solid var(--ds-line); border-radius: 14px; padding: .75rem .85rem; margin-bottom: .6rem; }
+body.ds-app .carrinho-total { border-top: 1px dashed var(--ds-line); padding-top: 1rem; margin-top: 1rem; }
+body.ds-app .carrinho-rodape-total, body.ds-app .carrinho .total { color: var(--ds-brand-600); font-weight: 800; }
+body.ds-app .carrinho-detalhes > summary { background: #f4eee6; border-radius: 12px; }
+body.ds-app #btnFinalizar, body.ds-app .carrinho .btn-success, body.ds-app .carrinho .btn-primary.w-100 {
+    background: var(--ds-brand); border-color: var(--ds-brand); color: #fff; border-radius: 14px; padding: .8rem 1rem;
+    font-weight: 700; box-shadow: 0 10px 22px rgba(var(--ds-brand-rgb), .3);
+}
+
+/* ---------- widget do assistente de IA e avisos flutuantes ---------- */
+body.ds-app #ai-chat-widget .ai-chat-toggle, body.ds-app .ai-chat-toggle, body.ds-app #aiChatToggle, body.ds-app .chat-widget-btn {
+    background: linear-gradient(145deg, var(--ds-brand), var(--ds-brand-600)) !important;
+    box-shadow: 0 12px 28px rgba(var(--ds-brand-rgb), .38) !important;
+}
+
+/* ---------- celular ---------- */
+@media (max-width: 768px) {
+    body.ds-app .main-content { padding: 4.6rem 1rem 1.25rem; }
+    body.ds-app .header { padding: 1rem 1.1rem; border-radius: 16px; }
+    body.ds-app .header h1, body.ds-app .header h2, body.ds-app .header h3 { font-size: 1.35rem; }
+    body.ds-app .header h2 i, body.ds-app .header h3 i, body.ds-app .header h1 i { width: 34px; height: 34px; }
+    body.ds-app .stats-number { font-size: 1.5rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    body.ds-app *, body.ds-app *::before, body.ds-app *::after { transition: none !important; animation: none !important; }
+}
+
+/* menu antigo do celular (lista fixa, roxo): o menu novo (gaveta lateral) já mostra as mesmas opções conforme a permissão */
+body.ds-app:has(#sidebar) #mobile-menu,
+body.ds-app:has(#sidebar) #mobile-menu-btn,
+body.ds-app:has(#sidebar) #mobile-overlay,
+body.ds-app:has(#sidebar) #mobile-menu-spacer { display: none !important; }
+body.ds-app #mobile-menu { box-shadow: none !important; }
+body.ds-app #mobile-menu-btn { background: var(--ds-brand) !important; }
+
+/* ---------- cartões de resumo antigos (gradientes) ---------- */
+body.ds-app .summary-card, body.ds-app .receita-card, body.ds-app .despesa-card, body.ds-app .saldo-card,
+body.ds-app .card[style*="gradient"] { background: var(--ds-surface) !important; color: var(--ds-ink) !important; }
+body.ds-app .summary-card, body.ds-app .receita-card { box-shadow: inset 0 4px 0 #1e9e6a, var(--ds-shadow); }
+body.ds-app .despesa-card { box-shadow: inset 0 4px 0 #ef4444, var(--ds-shadow); }
+body.ds-app .saldo-card { box-shadow: inset 0 4px 0 var(--ds-brand), var(--ds-shadow); }
+body.ds-app .card[style*="gradient"] { box-shadow: inset 0 4px 0 #f59e0b, var(--ds-shadow); }
+body.ds-app .summary-card .fa-2x, body.ds-app .receita-card .fa-2x { color: #1e9e6a; }
+body.ds-app .despesa-card .fa-2x { color: #ef4444; }
+body.ds-app .saldo-card .fa-2x { color: var(--ds-brand); }
+body.ds-app .card[style*="gradient"] .fa-2x { color: #f59e0b; }
+body.ds-app .card .card-title { font-size: .85rem; font-weight: 600; color: var(--ds-muted); text-transform: none; letter-spacing: 0; }
+body.ds-app .card h3.mb-0, body.ds-app .card h4.mb-0 { font-family: var(--ds-font-display); font-weight: 700; letter-spacing: -.02em; }
+body.ds-app .valor-positivo { color: #1e9e6a !important; }
+body.ds-app .valor-negativo { color: #ef4444 !important; }
+
+/* títulos de tela que não usam a caixa .header */
+body.ds-app .main-content > .d-flex h1, body.ds-app .main-content > .container-fluid h1,
+body.ds-app .main-content h1.h2, body.ds-app .main-content h1.h3 {
+    font-family: var(--ds-font-display); font-weight: 700; letter-spacing: -.02em; font-size: 1.7rem;
+}
+body.ds-app .card-header.bg-primary, body.ds-app .card-header[class*="bg-primary"] { background: var(--ds-brand) !important; color: #fff; border: 0; }
+
+@media (max-width: 768px) {
+    /* indicadores lado a lado no celular */
+    body.ds-app .row:has(> [class*="col"] > .stats-card) { --bs-gutter-x: .75rem; --bs-gutter-y: .75rem; }
+    body.ds-app .row:has(> [class*="col"] > .stats-card) > [class*="col"] { flex: 0 0 50%; max-width: 50%; width: 50%; }
+    body.ds-app .stats-card { padding: .9rem; }
+    body.ds-app .btn { padding: .5rem .8rem; }
+    body.ds-app .header .btn, body.ds-app .header .d-flex .btn { font-size: .85rem; }
+}
+
+/* campos estreitos (quantidade no carrinho, filtros pequenos) não podem perder o texto por causa do preenchimento */
+body.ds-app .carrinho-item .form-control, body.ds-app .carrinho-item input[type="number"],
+body.ds-app .input-group-sm > .form-control, body.ds-app input[type="number"].form-control-sm {
+    padding: .3rem .2rem; text-align: center; min-width: 2.4rem;
+}
+body.ds-app .produto-preco { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .5rem; }
+body.ds-app .produto-preco .badge { font-size: .62rem; }
+
+/* cartões coloridos por classe do Bootstrap (bg-warning, bg-info...) mantêm texto claro legível */
+body.ds-app .card.text-white .card-title, body.ds-app .card.text-white h3, body.ds-app .card.text-white h4,
+body.ds-app .card.text-white small, body.ds-app .card.text-white .stats-number, body.ds-app .card.text-white .stats-label,
+body.ds-app .stats-card.text-white .stats-number, body.ds-app .stats-card.text-white .stats-label { color: #fff !important; }
+body.ds-app .stats-card { color: var(--ds-ink); }
+body.ds-app .stats-card .small { color: var(--ds-muted); font-weight: 600; }
+body.ds-app .stats-card .h4, body.ds-app .stats-card .h3 { font-family: var(--ds-font-display); font-weight: 700; }
+
+/* produto sem foto: ilustração no lugar do quadrado cinza */
+body.ds-app .produto-imagem.produto-arte {
+    display: flex; align-items: center; justify-content: center; padding: .4rem;
+    background: radial-gradient(circle at 50% 40%, #fff 0%, var(--ds-brand-50) 100%);
+}
+body.ds-app .produto-imagem.produto-arte img { width: 100%; height: 100%; object-fit: contain; border-radius: 0; margin: 0; }
+
+/* ---------- premium: superfícies quentes, sombras suaves e detalhes dourados ---------- */
+:root { --ds-gold: #c9a227; --ds-gold-50: #fbf4de; }
+body.ds-app { background: radial-gradient(1200px 500px at 100% -10%, rgba(var(--ds-brand-rgb), .05), transparent 60%), var(--ds-bg); }
+body.ds-app .header { border-color: #efe6da; box-shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 12px 34px rgba(60, 36, 16, .06); }
+body.ds-app .header h1 i, body.ds-app .header h2 i, body.ds-app .header h3 i { background: linear-gradient(145deg, var(--ds-brand-50), var(--ds-brand-100)); color: var(--ds-brand-600); }
+body.ds-app .stats-icon { background: linear-gradient(145deg, var(--ds-brand-50), var(--ds-brand-100)) !important; }
+body.ds-app .card, body.ds-app .stats-card, body.ds-app .mesa-selector, body.ds-app .produtos-grid, body.ds-app .carrinho { border-color: #efe6da; box-shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 10px 30px rgba(60, 36, 16, .05); }
+body.ds-app .btn-primary { background: linear-gradient(135deg, var(--ds-brand), var(--ds-brand-600)); border-color: var(--ds-brand-600); box-shadow: 0 10px 22px rgba(var(--ds-brand-rgb), .28), inset 0 1px 0 rgba(255,255,255,.22); }
+body.ds-app .btn-primary:hover { background: linear-gradient(135deg, var(--ds-brand-hi), var(--ds-brand-600)); border-color: var(--ds-brand-600); }
+body.ds-app .table thead th { background: #faf6f0; }
+body.ds-app .ds-cat.ativa { background: linear-gradient(135deg, var(--ds-brand), var(--ds-brand-600)); }
+body.ds-app .carrinho-rodape-total, body.ds-app .carrinho .total, body.ds-app .produto-preco { color: var(--ds-brand-600); }
+body.ds-app .badge.bg-primary { background: var(--ds-brand) !important; }
+body.ds-app .modal-title, body.ds-app .header h1, body.ds-app .header h2, body.ds-app .header h3, body.ds-app .stats-number { font-weight: 700; }
+
+
+/* ---------- ícones Phosphor no lugar do Font Awesome (assets/js/icones.js + system/Tema.php) ---------- */
+i[class*="ph-duotone"], i[class*="ph-bold"] { line-height: 1; vertical-align: -.14em; }
+.ds-i2x { font-size: 2em; } .ds-i3x { font-size: 3em; } .ds-i4x { font-size: 4em; } .ds-i5x { font-size: 5em; }
+.ds-ilg { font-size: 1.33em; } .ds-ism { font-size: .8em; }
+.ds-spin { display: inline-block; animation: ds-gira 1s linear infinite; }
+@keyframes ds-gira { to { transform: rotate(360deg); } }
+body.ds-app .stats-icon i, body.ds-app .header h1 i, body.ds-app .header h2 i, body.ds-app .header h3 i { font-size: 1.25rem; }
+body.ds-app .btn i[class*="ph-"] { font-size: 1.05em; }
+
+/* bloco de reservas do painel: nunca invade o menu */
+body.ds-app .main-content > .row, body.ds-app .main-content .content-wrapper > .row { margin-left: 0; margin-right: 0; }
+body.ds-app .main-content .card-header.bg-gradient-primary, body.ds-app .card-header.bg-gradient-primary { background: linear-gradient(135deg, var(--ds-brand), var(--ds-brand-600)) !important; color: #fff; border: 0; }

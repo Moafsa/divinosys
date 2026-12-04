@@ -1,289 +1,996 @@
-// Mobile Interface para Garçons - Novo Pedido
+// Mobile - Novo Pedido (experiência de app para garçons)
 class MobilePedidoInterface {
     constructor() {
         this.currentTab = 'mesas';
         this.mesaSelecionada = null;
         this.carrinho = [];
         this.produtos = [];
+        this.produtosPorId = {};
         this.mesas = [];
-        
+        this.categoriaAtiva = '';
+        this.enviando = false;
+
         this.init();
     }
-    
+
     init() {
-        console.log('🚀 Inicializando MobilePedidoInterface...');
-        console.log('📱 Largura da tela:', window.innerWidth);
-        
-        if (window.innerWidth <= 768) {
-            console.log('📱 Modo mobile detectado, criando interface...');
+        // O app do celular só cria pedidos novos. Ao EDITAR um pedido (?editar=ID) a tela normal é usada,
+        // senão salvar criaria um segundo pedido e ainda ofereceria imprimir.
+        const editando = /[?&]editar=/.test(window.location.search);
+        if (window.innerWidth <= 768 && !editando) {
             this.createMobileInterface();
-            
-            // Aguardar um pouco para garantir que o DOM foi atualizado
+            document.body.classList.add('mp-ativo');
+
             setTimeout(() => {
                 this.loadData();
                 this.bindEvents();
             }, 100);
-        } else {
-            console.log('🖥️ Modo desktop detectado, interface mobile não será criada');
         }
     }
-    
+
+    esc(t) {
+        return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    fmt(v) {
+        return parseFloat(v || 0).toFixed(2).replace('.', ',');
+    }
+
     createMobileInterface() {
-        // Criar container mobile
-        const mobileContainer = document.createElement('div');
-        mobileContainer.className = 'mobile-pedido-container';
-        mobileContainer.innerHTML = `
-            <!-- Header -->
-            <div class="mobile-header">
-                <h4>Novo Pedido</h4>
-                <div class="mesa-info" id="mesa-info">Selecione uma mesa</div>
-            </div>
-            
-            <!-- Abas -->
-            <div class="mobile-tabs">
-                <button class="mobile-tab active" data-tab="mesas">
-                    <i class="fas fa-table"></i>
-                    Mesas
+        const container = document.createElement('div');
+        container.className = 'mobile-pedido-container';
+        container.dataset.tab = 'mesas';
+        container.innerHTML = `
+            <header class="mp-appbar">
+                <button type="button" class="mp-icon-btn" onclick="mobilePedido.abrirMenu()" aria-label="Menu">
+                    <i class="fas fa-bars"></i>
                 </button>
-                <button class="mobile-tab" data-tab="produtos">
-                    <i class="fas fa-utensils"></i>
-                    Produtos
+                <div class="mp-appbar-title">
+                    <h1>Novo Pedido</h1>
+                    <button type="button" class="mp-mesa-pill" id="mesa-info" onclick="mobilePedido.switchTab('mesas')">Selecione a mesa</button>
+                </div>
+                <button type="button" class="mp-icon-btn" onclick="mobilePedido.showCarrinhoModal()" aria-label="Ver carrinho">
+                    <i class="fas fa-bag-shopping"></i>
+                    <span class="mp-badge" id="mp-appbar-badge" hidden>0</span>
                 </button>
-                <button class="mobile-tab" data-tab="cliente">
-                    <i class="fas fa-user"></i>
-                    Cliente
-                </button>
-                <button class="mobile-tab" data-tab="carrinho">
-                    <i class="fas fa-shopping-cart"></i>
-                    Carrinho
-                </button>
-            </div>
-            
-            <!-- Conteúdo das abas -->
-            <div class="mobile-tab-content active" id="tab-mesas">
-                <div class="mobile-mesas-grid" id="mobile-mesas-grid">
-                    <!-- Mesas serão carregadas aqui -->
-                </div>
-            </div>
-            
-            <div class="mobile-tab-content" id="tab-produtos">
-                <!-- Search and Filter -->
-                <div style="padding: 15px; background: white; border-bottom: 1px solid #eee;">
-                    <div style="margin-bottom: 10px;">
-                        <input type="text" 
-                               id="mobile-search-produtos" 
-                               placeholder="Buscar produtos..." 
-                               style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                    </div>
-                    <div>
-                        <select id="mobile-categoria-filter" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                            <option value="">Todas as categorias</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="mobile-produtos-grid" id="mobile-produtos-grid">
-                    <!-- Produtos serão carregados aqui -->
-                </div>
-            </div>
-            
-            <div class="mobile-tab-content" id="tab-cliente">
-                <div style="padding: 15px;">
-                    <h5 style="margin-bottom: 20px;">
-                        <i class="fas fa-user me-2"></i>
-                        Informações do Cliente
-                    </h5>
-                    
-                    <!-- Nome do Cliente -->
-                    <div style="margin-bottom: 15px;">
-                        <label style="display: block; margin-bottom: 5px; font-weight: 500;">Nome do Cliente</label>
-                        <input type="text" 
-                               id="mobile-cliente-nome" 
-                               placeholder="Nome completo"
-                               style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                    </div>
-                    
-                    <!-- Telefone com busca -->
-                    <div style="margin-bottom: 15px;">
-                        <label style="display: block; margin-bottom: 5px; font-weight: 500;">Telefone</label>
-                        <div style="display: flex; gap: 5px;">
-                            <input type="text" 
-                                   id="mobile-cliente-telefone" 
-                                   placeholder="(11) 99999-9999"
-                                   style="flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                            <button onclick="mobilePedido.buscarClientePorTelefone()" 
-                                    style="padding: 10px 15px; background: #007bff; color: white; border: none; border-radius: 8px; cursor: pointer;">
-                                <i class="fas fa-search"></i>
-                            </button>
-                        </div>
-                        <small style="color: #666; font-size: 12px; display: block; margin-top: 5px;">
-                            Digite o telefone e clique em buscar para carregar dados do cliente
-                        </small>
-                    </div>
-                    
-                    <!-- Email -->
-                    <div style="margin-bottom: 15px;">
-                        <label style="display: block; margin-bottom: 5px; font-weight: 500;">Email</label>
-                        <input type="email" 
-                               id="mobile-cliente-email" 
-                               placeholder="email@exemplo.com"
-                               style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                    </div>
-                    
-                    <!-- CPF -->
-                    <div style="margin-bottom: 15px;">
-                        <label style="display: block; margin-bottom: 5px; font-weight: 500;">CPF</label>
-                        <input type="text" 
-                               id="mobile-cliente-cpf" 
-                               placeholder="000.000.000-00"
-                               style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                    </div>
-                    
-                    <!-- Mensagem de cliente encontrado -->
-                    <div id="mobile-cliente-encontrado" style="display: none; padding: 10px; background: #d4edda; color: #155724; border-radius: 8px; margin-bottom: 15px; font-size: 14px;">
-                        <i class="fas fa-check-circle me-1"></i>
-                        <span id="mobile-cliente-encontrado-texto">Cliente encontrado e carregado!</span>
-                    </div>
-                    
-                    <!-- Campos de Endereço (apenas para delivery) -->
-                    <div id="mobile-endereco-section" style="display: none; margin-top: 20px; padding-top: 20px; border-top: 1px solid #ddd;">
-                        <h6 style="margin-bottom: 15px; color: #007bff;">
-                            <i class="fas fa-map-marker-alt me-2"></i>
-                            Endereço de Entrega
-                        </h6>
-                        
-                        <div style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px; font-weight: 500;">Endereço *</label>
-                            <input type="text" 
-                                   id="mobile-endereco-rua" 
-                                   placeholder="Rua, número"
-                                   style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                        </div>
-                        
-                        <div style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px; font-weight: 500;">Bairro *</label>
-                            <input type="text" 
-                                   id="mobile-endereco-bairro" 
-                                   placeholder="Bairro"
-                                   style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                        </div>
-                        
-                        <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 10px; margin-bottom: 15px;">
-                            <div>
-                                <label style="display: block; margin-bottom: 5px; font-weight: 500;">Cidade *</label>
-                                <input type="text" 
-                                       id="mobile-endereco-cidade" 
-                                       placeholder="Cidade"
-                                       style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                            </div>
-                            <div>
-                                <label style="display: block; margin-bottom: 5px; font-weight: 500;">Estado *</label>
-                                <input type="text" 
-                                       id="mobile-endereco-estado" 
-                                       placeholder="UF"
-                                       maxlength="2"
-                                       style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                            </div>
-                        </div>
-                        
-                        <div style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px; font-weight: 500;">CEP</label>
-                            <input type="text" 
-                                   id="mobile-endereco-cep" 
-                                   placeholder="00000-000"
-                                   style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                        </div>
-                        
-                        <div style="margin-bottom: 15px;">
-                            <label style="display: block; margin-bottom: 5px; font-weight: 500;">Referência</label>
-                            <input type="text" 
-                                   id="mobile-endereco-referencia" 
-                                   placeholder="Ponto de referência (opcional)"
-                                   style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px;">
-                        </div>
-                    </div>
-                </div>
-            </div>
-            
-            <div class="mobile-tab-content" id="tab-carrinho">
-                <div id="mobile-carrinho-content">
-                    <!-- Carrinho será exibido aqui -->
-                </div>
-            </div>
-            
-            <!-- Carrinho flutuante -->
-            <div class="mobile-carrinho-flutuante">
-                <div class="mobile-carrinho-info">
-                    <p class="mobile-carrinho-total" id="mobile-total">R$ 0,00</p>
-                    <p class="mobile-carrinho-itens" id="mobile-itens">0 itens</p>
-                </div>
-                <div class="mobile-carrinho-botoes">
-                    <button class="mobile-btn-carrinho mobile-btn-ver-carrinho" onclick="mobilePedido.showCarrinhoModal()">
-                        Ver Carrinho
-                    </button>
-                    <button class="mobile-btn-carrinho mobile-btn-finalizar" onclick="mobilePedido.finalizarPedido()">
-                        Finalizar
-                    </button>
-                </div>
-            </div>
-            
-            <!-- Botões de ação flutuantes -->
-            <div class="mobile-action-buttons">
-                <button class="mobile-fab" onclick="mobilePedido.scrollToTop()" title="Voltar ao topo">
-                    <i class="fas fa-arrow-up"></i>
-                </button>
-            </div>
-            
-            <!-- Modal do carrinho -->
-            <div class="mobile-carrinho-modal" id="mobile-carrinho-modal">
-                <div class="mobile-carrinho-content">
-                    <div class="mobile-carrinho-header">
-                        <h3 class="mobile-carrinho-title">Carrinho</h3>
-                        <button class="mobile-carrinho-close" onclick="mobilePedido.hideCarrinhoModal()">
-                            <i class="fas fa-times"></i>
+            </header>
+
+            <main class="mp-views">
+                <section class="mobile-tab-content active" id="tab-mesas">
+                    <div class="mp-section-head">
+                        <h2 class="mp-section-title" id="mp-mesas-titulo">Qual mesa?</h2>
+                        <button type="button" class="mp-btn-mini" id="mp-btn-vincular" hidden onclick="mobilePedido.abrirVincularComanda()">
+                            <i class="fas fa-id-card"></i> Vincular comanda
                         </button>
                     </div>
-                    <div id="mobile-carrinho-items">
-                        <!-- Itens do carrinho -->
+                    <div class="mobile-mesas-grid" id="mobile-mesas-grid"></div>
+                </section>
+
+                <section class="mobile-tab-content" id="tab-produtos">
+                    <div class="mp-sticky">
+                        <div class="mp-search">
+                            <i class="fas fa-magnifying-glass"></i>
+                            <input type="search" id="mobile-search-produtos" placeholder="Buscar produtos" autocomplete="off" enterkeyhint="search">
+                        </div>
+                        <div class="mp-chips" id="mp-chips"></div>
+                    </div>
+                    <div class="mobile-produtos-grid" id="mobile-produtos-grid"></div>
+                </section>
+
+                <section class="mobile-tab-content" id="tab-cliente">
+                    <h2 class="mp-section-title">Cliente</h2>
+                    <div class="mp-card">
+                        <label class="mp-label" for="mobile-cliente-nome">Nome</label>
+                        <input type="text" id="mobile-cliente-nome" class="mp-input" placeholder="Nome completo" autocomplete="off">
+
+                        <label class="mp-label" for="mobile-cliente-telefone">Telefone</label>
+                        <div class="mp-input-group">
+                            <input type="tel" id="mobile-cliente-telefone" class="mp-input" placeholder="(11) 99999-9999" autocomplete="off">
+                            <button type="button" class="mp-input-btn" onclick="mobilePedido.buscarClientePorTelefone()" aria-label="Buscar cliente">
+                                <i class="fas fa-magnifying-glass"></i>
+                            </button>
+                        </div>
+                        <small class="mp-hint">Digite o telefone e toque na lupa para carregar o cliente.</small>
+
+                        <label class="mp-label" for="mobile-cliente-email">E-mail</label>
+                        <input type="email" id="mobile-cliente-email" class="mp-input" placeholder="email@exemplo.com" autocomplete="off">
+
+                        <label class="mp-label" for="mobile-cliente-cpf">CPF</label>
+                        <input type="text" id="mobile-cliente-cpf" class="mp-input" placeholder="000.000.000-00" inputmode="numeric" autocomplete="off">
+
+                        <div id="mobile-cliente-encontrado" class="mp-found" style="display: none;">
+                            <i class="fas fa-circle-check"></i>
+                            <span id="mobile-cliente-encontrado-texto">Cliente encontrado e carregado!</span>
+                        </div>
+                    </div>
+
+                    <div class="mp-card" id="mobile-endereco-section" style="display: none;">
+                        <h3 class="mp-card-title"><i class="fas fa-location-dot"></i> Endereço de entrega</h3>
+
+                        <label class="mp-label" for="mobile-endereco-rua">Endereço *</label>
+                        <input type="text" id="mobile-endereco-rua" class="mp-input" placeholder="Rua, número">
+
+                        <label class="mp-label" for="mobile-endereco-bairro">Bairro *</label>
+                        <input type="text" id="mobile-endereco-bairro" class="mp-input" placeholder="Bairro">
+
+                        <div class="mp-grid-2">
+                            <div>
+                                <label class="mp-label" for="mobile-endereco-cidade">Cidade *</label>
+                                <input type="text" id="mobile-endereco-cidade" class="mp-input" placeholder="Cidade">
+                            </div>
+                            <div>
+                                <label class="mp-label" for="mobile-endereco-estado">UF *</label>
+                                <input type="text" id="mobile-endereco-estado" class="mp-input" placeholder="UF" maxlength="2">
+                            </div>
+                        </div>
+
+                        <label class="mp-label" for="mobile-endereco-cep">CEP</label>
+                        <input type="text" id="mobile-endereco-cep" class="mp-input" placeholder="00000-000" inputmode="numeric">
+
+                        <label class="mp-label" for="mobile-endereco-referencia">Referência</label>
+                        <input type="text" id="mobile-endereco-referencia" class="mp-input" placeholder="Ponto de referência (opcional)">
+                    </div>
+                </section>
+
+                <section class="mobile-tab-content" id="tab-carrinho">
+                    <h2 class="mp-section-title">Seu pedido</h2>
+                    <div id="mobile-carrinho-content"></div>
+                </section>
+            </main>
+
+            <div class="mobile-carrinho-flutuante" id="mp-cartbar">
+                <button type="button" class="mp-cart-info" onclick="mobilePedido.showCarrinhoModal()">
+                    <span class="mp-cart-count" id="mobile-itens">0</span>
+                    <span class="mp-cart-text"><small>Total</small><strong id="mobile-total">R$ 0,00</strong></span>
+                </button>
+                <button type="button" class="mp-cta" onclick="mobilePedido.finalizarPedido()">
+                    Finalizar <i class="fas fa-arrow-right"></i>
+                </button>
+            </div>
+
+            <nav class="mobile-tabs" aria-label="Navegação">
+                <button type="button" class="mobile-tab active" data-tab="mesas">
+                    <i class="fas fa-table-cells-large"></i><span>Mesas</span>
+                </button>
+                <button type="button" class="mobile-tab" data-tab="produtos">
+                    <i class="fas fa-utensils"></i><span>Produtos</span>
+                </button>
+                <button type="button" class="mobile-tab" data-tab="cliente">
+                    <i class="fas fa-user"></i><span>Cliente</span>
+                </button>
+                <button type="button" class="mobile-tab" data-tab="carrinho">
+                    <i class="fas fa-bag-shopping"></i><span>Pedido</span>
+                    <b class="mp-tab-badge" id="mp-tab-badge" hidden>0</b>
+                </button>
+            </nav>
+
+            <div class="mobile-carrinho-modal" id="mobile-carrinho-modal">
+                <div class="mp-backdrop" onclick="mobilePedido.hideCarrinhoModal()"></div>
+                <div class="mobile-carrinho-content">
+                    <div class="mp-handle"></div>
+                    <div class="mobile-carrinho-header">
+                        <h3 class="mobile-carrinho-title">Seu pedido</h3>
+                        <button type="button" class="mobile-carrinho-close" onclick="mobilePedido.hideCarrinhoModal()" aria-label="Fechar">
+                            <i class="fas fa-xmark"></i>
+                        </button>
+                    </div>
+                    <div class="mp-sheet-body" id="mobile-carrinho-items"></div>
+                    <div class="mp-sheet-foot" id="mp-sheet-foot">
+                        <div class="mp-total-row"><span>Total</span><strong id="mp-sheet-total">R$ 0,00</strong></div>
+                        <button type="button" class="mp-cta mp-cta-block" onclick="mobilePedido.finalizarPedido()">
+                            Finalizar pedido <i class="fas fa-arrow-right"></i>
+                        </button>
                     </div>
                 </div>
             </div>
+
+            <div class="mp-toasts" id="mp-toasts"></div>
         `;
-        
-        // Inserir antes do conteúdo original
+
         const originalContent = document.querySelector('.main-content');
         if (originalContent) {
-            originalContent.parentNode.insertBefore(mobileContainer, originalContent);
+            originalContent.parentNode.insertBefore(container, originalContent);
             originalContent.style.display = 'none';
         }
+        this.container = container;
+
+        const modo = this.modo();
+        document.getElementById('mp-mesas-titulo').textContent = modo === 'comandas' ? 'Qual comanda?' : (modo === 'ambos' ? 'Mesa ou comanda?' : 'Qual mesa?');
+        if (modo !== 'mesas') document.getElementById('mp-btn-vincular').hidden = false;
     }
-    
+
+    abrirMenu() {
+        if (typeof window.toggleMobileMenu === 'function') {
+            window.toggleMobileMenu();
+        } else {
+            document.getElementById('mobile-menu-btn')?.click();
+        }
+    }
+
     loadData() {
-        console.log('📊 Carregando dados...');
-        
-        // Sempre carregar produtos dinamicamente via AJAX
-        console.log('🔄 Carregando produtos via API...');
         this.loadProdutos();
-        
+
         if (window.mesasData) {
-            console.log('🏢 Usando dados PHP para mesas:', window.mesasData.length);
             this.mesas = window.mesasData;
             this.renderMesas();
         } else {
-            console.log('🔄 Dados PHP não encontrados, carregando via API...');
             this.loadMesas();
         }
-        
-        // Carregar categorias para filtro
+
         this.loadCategorias();
-        
-        // Limpar seleção de mesa ao carregar
+
         this.mesaSelecionada = null;
-        const mesaInfo = document.getElementById('mesa-info');
-        if (mesaInfo) {
-            mesaInfo.textContent = 'Nenhuma mesa selecionada';
+        this.atualizarMesaPill();
+
+        // volta de "vincular comanda": já deixa a comanda escolhida
+        const pre = window.mesaPreSelecionada;
+        if (pre) {
+            const card = document.querySelector(`#mobile-mesas-grid [data-mesa-id="${CSS.escape(String(pre))}"]`);
+            if (card) this.selecionarMesa(card.dataset.mesaId, card.dataset.mesaNome);
         }
     }
-    
+
+    modo() {
+        return window.modoOperacao || 'mesas';
+    }
+
+    rotuloMesa() {
+        return this.modo() === 'comandas' ? 'comanda' : (this.modo() === 'ambos' ? 'mesa ou comanda' : 'mesa');
+    }
+
+    atualizarMesaPill() {
+        const pill = document.getElementById('mesa-info');
+        if (!pill) return;
+        if (this.mesaSelecionada) {
+            pill.textContent = this.mesaSelecionada.id === 'delivery' ? 'Delivery' : this.mesaSelecionada.nome;
+            pill.classList.add('definida');
+        } else {
+            pill.textContent = 'Selecione ' + (this.modo() === 'comandas' ? 'a comanda' : (this.modo() === 'ambos' ? 'mesa ou comanda' : 'a mesa'));
+            pill.classList.remove('definida');
+        }
+    }
+
+    renderMesas() {
+        const grid = document.getElementById('mobile-mesas-grid');
+        if (!grid) return;
+        const comandasAtivas = this.modo() !== 'mesas';
+
+        let html = this.mesas.map(mesa => {
+            const ehComanda = mesa.tipo_atendimento === 'comanda';
+            const nome = mesa.nome || `${ehComanda ? 'Comanda' : 'Mesa'} ${mesa.id_mesa}`;
+            const cliente = (mesa.cliente_nome || '').trim();
+            const vinculada = cliente !== '';
+            const emUso = ['ocupada', '2'].includes(String(mesa.status));
+            const estado = vinculada ? 'vinculada' : (emUso ? 'em-uso' : 'livre');
+            const rotulo = vinculada ? cliente : (emUso ? 'Em uso' : 'Livre');
+            return `
+                <div class="mobile-mesa-card ${estado}" role="button" tabindex="0"
+                     data-mesa-id="${this.esc(mesa.id_mesa)}" data-mesa-nome="${this.esc(nome)}"
+                     data-cliente-nome="${this.esc(cliente)}" data-cliente-telefone="${this.esc(mesa.cliente_telefone || '')}" data-cliente-cpf="${this.esc(mesa.cliente_cpf || '')}">
+                    <span class="mp-mesa-ico"><i class="fas ${ehComanda ? 'fa-id-card' : 'fa-table-cells-large'}"></i></span>
+                    <span class="mobile-mesa-numero">${this.esc(nome)}</span>
+                    <span class="mobile-mesa-status">${this.esc(rotulo)}</span>
+                    ${vinculada && comandasAtivas ? `<button type="button" class="mp-desvincular" data-desvincular="${this.esc(mesa.id_mesa)}" aria-label="Desvincular ${this.esc(nome)}"><i class="fas fa-link-slash"></i></button>` : ''}
+                </div>
+            `;
+        }).join('');
+
+        html += `
+            <div class="mobile-mesa-card livre delivery" role="button" tabindex="0" data-mesa-id="delivery" data-mesa-nome="Delivery">
+                <span class="mp-mesa-ico"><i class="fas fa-motorcycle"></i></span>
+                <span class="mobile-mesa-numero">Delivery</span>
+                <span class="mobile-mesa-status">Entrega</span>
+            </div>
+        `;
+
+        grid.innerHTML = html;
+        if (this.mesaSelecionada) {
+            grid.querySelector(`[data-mesa-id="${this.mesaSelecionada.id}"]`)?.classList.add('selected');
+        }
+    }
+
+    qtdDoProduto(id) {
+        return this.carrinho.reduce((n, it) => n + (parseInt(it.id) === parseInt(id) ? it.quantidade : 0), 0);
+    }
+
+    precoDoProduto(p) {
+        const promo = p.em_promocao && parseFloat(p.preco_promocional) > 0;
+        return promo ? parseFloat(p.preco_promocional) : parseFloat(p.preco_normal || p.preco || p.valor || 0);
+    }
+
+    renderProdutos() {
+        const grid = document.getElementById('mobile-produtos-grid');
+        if (!grid) return;
+
+        this.produtosPorId = {};
+        if (!this.produtos.length) {
+            grid.innerHTML = '<div class="mp-empty"><i class="fas fa-magnifying-glass"></i><p>Nenhum produto encontrado</p></div>';
+            return;
+        }
+
+        grid.innerHTML = this.produtos.map(p => {
+            const id = parseInt(p.id);
+            this.produtosPorId[id] = p;
+            const promo = p.em_promocao && parseFloat(p.preco_promocional) > 0;
+            const preco = this.precoDoProduto(p);
+            const nome = p.nome || 'Produto';
+            const categoria = p.categoria_nome || p.categoria || '';
+            const qtd = this.qtdDoProduto(id);
+            return `
+                <div class="mobile-produto-card" data-id="${id}">
+                    <div class="mp-prod-img">${p.imagem ? `<img src="${this.esc(p.imagem)}" alt="" loading="lazy" onerror="this.remove()">` : '<i class="fas fa-utensils"></i>'}</div>
+                    <div class="mp-prod-info">
+                        <div class="mobile-produto-nome">${this.esc(nome)}</div>
+                        ${categoria ? `<div class="mobile-produto-categoria">${this.esc(categoria)}</div>` : ''}
+                        <div class="mobile-produto-preco">${promo ? `<s>R$ ${this.fmt(p.preco_normal)}</s> ` : ''}R$ ${this.fmt(preco)}</div>
+                    </div>
+                    <button type="button" class="mp-add" aria-label="Adicionar ${this.esc(nome)}">${qtd ? `<span class="n">${qtd}</span>` : '<i class="fas fa-plus"></i>'}</button>
+                </div>
+            `;
+        }).join('');
+    }
+
+    refreshBadgesProdutos() {
+        document.querySelectorAll('#mobile-produtos-grid .mobile-produto-card').forEach(card => {
+            const btn = card.querySelector('.mp-add');
+            if (!btn || btn.classList.contains('ok')) return;
+            const qtd = this.qtdDoProduto(card.dataset.id);
+            btn.innerHTML = qtd ? `<span class="n">${qtd}</span>` : '<i class="fas fa-plus"></i>';
+        });
+    }
+
+    selecionarMesa(mesaId, mesaNome) {
+        const grid = document.getElementById('mobile-mesas-grid');
+        const card = grid?.querySelector(`[data-mesa-id="${mesaId}"]`);
+
+        this.mesaSelecionada = { id: mesaId, nome: mesaNome, tipo: mesaId === 'delivery' ? 'delivery' : 'mesa' };
+
+        grid?.querySelectorAll('.mobile-mesa-card').forEach(c => c.classList.remove('selected'));
+        card?.classList.add('selected');
+        this.atualizarMesaPill();
+
+        // comanda vinculada: já traz os dados do cliente (igual ao desktop)
+        const preencher = (id, valor) => { const el = document.getElementById(id); if (el) el.value = valor || ''; };
+        preencher('mobile-cliente-nome', card?.dataset.clienteNome);
+        preencher('mobile-cliente-telefone', card?.dataset.clienteTelefone);
+        preencher('mobile-cliente-cpf', card?.dataset.clienteCpf);
+
+        const enderecoSection = document.getElementById('mobile-endereco-section');
+        if (enderecoSection) {
+            if (mesaId === 'delivery') {
+                enderecoSection.style.display = 'block';
+            } else {
+                enderecoSection.style.display = 'none';
+                ['rua', 'bairro', 'cidade', 'estado', 'cep', 'referencia'].forEach(campo => {
+                    const el = document.getElementById(`mobile-endereco-${campo}`);
+                    if (el) el.value = '';
+                });
+            }
+        }
+
+        if (navigator.vibrate) { try { navigator.vibrate(10); } catch (e) {} }
+        this.switchTab('produtos');
+    }
+
+    abrirVincularComanda() {
+        const modal = document.createElement('div');
+        modal.className = 'mobile-personalizacao-modal';
+        modal.innerHTML = `
+            <div class="mp-backdrop"></div>
+            <div class="mp-sheet">
+                <div class="mp-handle"></div>
+                <div class="mp-sheet-head">
+                    <div><h3>Vincular comanda</h3><p>Ligue a comanda a um cliente</p></div>
+                    <button type="button" class="mobile-carrinho-close" data-fechar aria-label="Fechar"><i class="fas fa-xmark"></i></button>
+                </div>
+                <div class="mp-sheet-body">
+                    <label class="mp-label" for="vinc-comanda">Número da comanda</label>
+                    <input type="text" id="vinc-comanda" class="mp-input" inputmode="numeric" placeholder="Digite ou leia o código" autocomplete="off">
+                    <label class="mp-label" for="vinc-nome">Nome do cliente (opcional)</label>
+                    <input type="text" id="vinc-nome" class="mp-input" placeholder="Ex.: João Silva" autocomplete="off">
+                    <label class="mp-label" for="vinc-tel">Telefone (opcional)</label>
+                    <input type="tel" id="vinc-tel" class="mp-input" placeholder="(11) 99999-9999" autocomplete="off">
+                    <label class="mp-label" for="vinc-cpf">CPF (opcional)</label>
+                    <input type="text" id="vinc-cpf" class="mp-input" inputmode="numeric" placeholder="000.000.000-00" autocomplete="off">
+                </div>
+                <div class="mp-sheet-foot">
+                    <button type="button" class="mp-cta mp-cta-block" data-vincular>Vincular <i class="fas fa-link"></i></button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+        requestAnimationFrame(() => modal.classList.add('aberto'));
+        const fechar = () => { modal.classList.remove('aberto'); setTimeout(() => modal.remove(), 220); };
+        modal.querySelector('.mp-backdrop').addEventListener('click', fechar);
+        modal.querySelector('[data-fechar]').addEventListener('click', fechar);
+
+        fetch('mvc/ajax/vincular_comanda.php?action=get_next_comanda')
+            .then(r => r.json())
+            .then(d => { if (d.success && d.next_comanda) modal.querySelector('#vinc-comanda').value = d.next_comanda; })
+            .catch(() => {});
+
+        modal.querySelector('[data-vincular]').addEventListener('click', async () => {
+            const comanda = modal.querySelector('#vinc-comanda').value.trim();
+            if (!comanda) { this.showFeedback('Informe o número da comanda', 'warning'); return; }
+            const fd = new FormData();
+            fd.append('action', 'vincular');
+            fd.append('comanda_id', comanda);
+            fd.append('cliente_nome', modal.querySelector('#vinc-nome').value);
+            fd.append('cliente_telefone', modal.querySelector('#vinc-tel').value);
+            fd.append('cliente_cpf', modal.querySelector('#vinc-cpf').value);
+            try {
+                const r = await fetch('mvc/ajax/vincular_comanda.php', { method: 'POST', body: fd });
+                const d = await r.json();
+                if (!d.success) throw new Error(d.message || 'Falha ao vincular');
+                this.showFeedback(d.message || 'Comanda vinculada!');
+                setTimeout(() => { window.location.href = '?view=gerar_pedido&mesa=' + encodeURIComponent(d.comanda_id || comanda); }, 600);
+            } catch (e) {
+                this.showFeedback('Não foi possível vincular: ' + e.message, 'error');
+            }
+        });
+    }
+
+    async desvincularComanda(mesaId) {
+        const ok = await this.dialogo({
+            icone: 'fa-link-slash',
+            titulo: 'Desvincular comanda?',
+            texto: 'A comanda será liberada e ficará sem cliente.',
+            ok: 'Desvincular',
+            cancelar: 'Cancelar'
+        });
+        if (!ok) return;
+        try {
+            const fd = new FormData();
+            fd.append('action', 'desvincular_comanda');
+            fd.append('mesa_id', mesaId);
+            const r = await fetch('mvc/ajax/mesa_multiplos_pedidos.php', { method: 'POST', body: fd });
+            const d = await r.json();
+            if (!d.success) throw new Error(d.message || 'Falha ao desvincular');
+            this.showFeedback(d.message || 'Comanda desvinculada');
+            setTimeout(() => { window.location.href = '?view=gerar_pedido'; }, 500);
+        } catch (e) {
+            this.showFeedback('Não foi possível desvincular: ' + e.message, 'error');
+        }
+    }
+
+    exigirMesa() {
+        if (this.mesaSelecionada) return true;
+        this.showFeedback('Selecione uma mesa primeiro', 'warning');
+        this.switchTab('mesas');
+        return false;
+    }
+
+    async personalizarProduto(produtoId, nome, preco, ingredientes) {
+        if (!this.exigirMesa()) return;
+
+        try {
+            const response = await fetch('mvc/ajax/produtos_fix.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: 'action=buscar_produto&contexto=pedido&produto_id=' + produtoId
+            });
+            const data = await response.json();
+
+            if (data.success) {
+                const ingredientesProduto = data.ingredientes || ingredientes || [];
+                const todosIngredientes = data.todos_ingredientes || [];
+                const precoAtualizado = this.precoDoProduto(data.produto) || preco;
+                const precoMini = parseFloat(data.produto.preco_mini || 0);
+                this.showPersonalizacaoModal(produtoId, nome, precoAtualizado, ingredientesProduto, todosIngredientes, precoMini);
+            } else {
+                this.showPersonalizacaoModal(produtoId, nome, preco, ingredientes || [], []);
+            }
+        } catch (error) {
+            console.error('Erro ao buscar produto:', error);
+            this.showPersonalizacaoModal(produtoId, nome, preco, ingredientes || [], []);
+        }
+    }
+
+    adicionarProdutoRapido(produtoId, nome, preco, btn) {
+        if (!this.exigirMesa()) return;
+
+        // só junta com a linha "simples" do mesmo produto (sem ingredientes mexidos, tamanho normal e sem observação)
+        const simples = this.carrinho.find(item =>
+            parseInt(item.id) === parseInt(produtoId) &&
+            (!item.tamanho || item.tamanho === 'normal') &&
+            (!item.ingredientes_adicionados || item.ingredientes_adicionados.length === 0) &&
+            (!item.ingredientes_removidos || item.ingredientes_removidos.length === 0) &&
+            !item.observacao
+        );
+
+        if (simples) {
+            simples.quantidade++;
+        } else {
+            this.carrinho.push({ id: produtoId, nome, preco, quantidade: 1, observacao: '' });
+        }
+
+        if (btn) {
+            btn.classList.add('ok');
+            btn.innerHTML = '<i class="fas fa-check"></i>';
+            setTimeout(() => { btn.classList.remove('ok'); this.refreshBadgesProdutos(); }, 600);
+        }
+        if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
+        this.updateCarrinho();
+        const bar = document.getElementById('mp-cartbar');
+        if (bar) { bar.classList.remove('pop'); void bar.offsetWidth; bar.classList.add('pop'); }
+    }
+
+    showPersonalizacaoModal(produtoId, nome, preco, ingredientesProduto = [], todosIngredientes = [], precoMini = 0) {
+        const doProduto = Array.isArray(ingredientesProduto) ? ingredientesProduto : [];
+        const idsProduto = new Set(doProduto.map(i => String(typeof i === 'object' ? i.id : i)));
+        const extras = (todosIngredientes || []).filter(i => !idsProduto.has(String(i.id)));
+
+        this.produtoAtualPersonalizacao = {
+            id: produtoId,
+            nome: nome,
+            preco: preco,
+            preco_normal: preco,
+            preco_mini: precoMini,
+            ingredientes_originais: [...doProduto]
+        };
+
+        const linha = (ing, jaEstava) => {
+            const adicional = parseFloat(ing.preco_adicional || 0);
+            return `
+                <label class="mp-row${jaEstava ? '' : ' off-extra'}" data-id="${ing.id}" data-nome="${this.esc(ing.nome)}" data-preco="${adicional}" data-orig="${jaEstava ? 1 : 0}">
+                    <span class="mp-row-nome">${this.esc(ing.nome)}</span>
+                    ${!jaEstava && adicional > 0 ? `<span class="mp-row-preco">+ R$ ${this.fmt(adicional)}</span>` : ''}
+                    <input type="checkbox" class="mp-switch"${jaEstava ? ' checked' : ''}>
+                </label>
+            `;
+        };
+
+        const LIM = 8;
+        const originaisHTML = doProduto.filter(i => typeof i === 'object').map(i => linha(i, true)).join('');
+        const extrasHTML = extras.map((i, k) => linha(i, false).replace('<label class="mp-row', k >= LIM ? '<label hidden class="mp-row extra-oculto' : '<label class="mp-row')).join('');
+
+        const modal = document.createElement('div');
+        modal.className = 'mobile-personalizacao-modal';
+        modal.innerHTML = `
+            <div class="mp-backdrop"></div>
+            <div class="mp-sheet">
+                <div class="mp-handle"></div>
+                <div class="mp-sheet-head">
+                    <div>
+                        <h3>${this.esc(nome)}</h3>
+                        <p>R$ ${this.fmt(preco)}${precoMini > 0 ? ` &middot; Mini R$ ${this.fmt(precoMini)}` : ''}</p>
+                    </div>
+                    <button type="button" class="mobile-carrinho-close" data-fechar aria-label="Fechar"><i class="fas fa-xmark"></i></button>
+                </div>
+                <div class="mp-sheet-body">
+                    ${precoMini > 0 ? `
+                        <div class="mp-seg" role="radiogroup" aria-label="Tamanho">
+                            <label><input type="radio" name="mp-tamanho" value="normal" checked><span>Normal</span></label>
+                            <label><input type="radio" name="mp-tamanho" value="mini"><span>Mini</span></label>
+                        </div>` : ''}
+                    ${originaisHTML ? `<div class="mp-group-title">Ingredientes <small>desligue para tirar</small></div>${originaisHTML}` : ''}
+                    ${extrasHTML ? `<div class="mp-group-title">Adicionais <small>ligue para incluir</small></div>${extrasHTML}
+                        ${extras.length > LIM ? `<button type="button" class="mp-more" data-mais>Ver todos os adicionais (${extras.length})</button>` : ''}` : ''}
+                    ${!originaisHTML && !extrasHTML ? '<p class="mp-hint" style="margin:8px 0 14px">Este produto não tem ingredientes para personalizar.</p>' : ''}
+                    <label class="mp-label" for="observacoes">Observações</label>
+                    <textarea id="observacoes" class="mp-input" rows="2" placeholder="Ex.: bem passado, sem sal..."></textarea>
+                </div>
+                <div class="mp-sheet-foot mp-sheet-foot-row">
+                    <div class="mp-qty">
+                        <button type="button" data-qtd="-1" aria-label="Diminuir"><i class="fas fa-minus"></i></button>
+                        <span class="qty-value">1</span>
+                        <button type="button" data-qtd="1" aria-label="Aumentar"><i class="fas fa-plus"></i></button>
+                    </div>
+                    <button type="button" class="mp-cta" data-confirmar>
+                        <span>Adicionar</span><span class="mp-sheet-total-btn"></span>
+                    </button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+        requestAnimationFrame(() => modal.classList.add('aberto'));
+        this.atualizarTotalPersonalizacao(modal);
+
+        const fechar = () => { modal.classList.remove('aberto'); setTimeout(() => modal.remove(), 220); };
+        modal.querySelector('.mp-backdrop').addEventListener('click', fechar);
+        modal.querySelector('[data-fechar]').addEventListener('click', fechar);
+        modal.addEventListener('change', () => this.atualizarTotalPersonalizacao(modal));
+        modal.addEventListener('click', (e) => {
+            const q = e.target.closest('[data-qtd]');
+            if (q) {
+                const span = modal.querySelector('.qty-value');
+                span.textContent = Math.max(1, parseInt(span.textContent) + parseInt(q.dataset.qtd));
+                this.atualizarTotalPersonalizacao(modal);
+                return;
+            }
+            if (e.target.closest('[data-mais]')) {
+                modal.querySelectorAll('.extra-oculto').forEach(el => el.hidden = false);
+                e.target.closest('[data-mais]').remove();
+                return;
+            }
+            if (e.target.closest('[data-confirmar]')) {
+                this.confirmarPersonalizacao(produtoId, nome, preco, modal);
+            }
+        });
+    }
+
+    atualizarTotalPersonalizacao(modal) {
+        const atual = this.produtoAtualPersonalizacao || { preco_normal: 0, preco_mini: 0 };
+        const tamanho = modal.querySelector('input[name="mp-tamanho"]:checked')?.value || 'normal';
+        let unit = tamanho === 'mini' && atual.preco_mini > 0 ? atual.preco_mini : atual.preco_normal;
+        modal.querySelectorAll('.mp-row').forEach(row => {
+            const marcado = row.querySelector('input').checked;
+            const jaEstava = row.dataset.orig === '1';
+            if (marcado && !jaEstava) unit += parseFloat(row.dataset.preco || 0);
+            row.classList.toggle('off', jaEstava && !marcado);
+        });
+        const qtd = parseInt(modal.querySelector('.qty-value').textContent) || 1;
+        modal.querySelector('.mp-sheet-total-btn').textContent = 'R$ ' + this.fmt(unit * qtd);
+    }
+
+    confirmarPersonalizacao(produtoId, nome, preco, modal) {
+        const quantidade = parseInt(modal.querySelector('.qty-value').textContent) || 1;
+        const observacoes = modal.querySelector('#observacoes').value;
+        const tamanho = modal.querySelector('input[name="mp-tamanho"]:checked')?.value || 'normal';
+
+        const produtoAtual = this.produtoAtualPersonalizacao || { preco_normal: preco, preco_mini: 0 };
+        const precoBase = tamanho === 'mini' && produtoAtual.preco_mini > 0 ? produtoAtual.preco_mini : produtoAtual.preco_normal;
+
+        const ingredientesAdicionados = [];
+        const ingredientesRemovidos = [];
+
+        modal.querySelectorAll('.mp-row').forEach(row => {
+            const jaEstava = row.dataset.orig === '1';
+            const atualmenteCom = row.querySelector('input').checked;
+            if (jaEstava !== atualmenteCom) {
+                const obj = {
+                    id: parseInt(row.dataset.id),
+                    nome: row.dataset.nome,
+                    preco_adicional: parseFloat(row.dataset.preco || 0)
+                };
+                if (atualmenteCom) ingredientesAdicionados.push(obj);
+                else ingredientesRemovidos.push(obj);
+            }
+        });
+
+        let precoTotal = precoBase;
+        ingredientesAdicionados.forEach(ing => { precoTotal += parseFloat(ing.preco_adicional); });
+
+        const itemCarrinho = {
+            id: produtoId,
+            nome: nome,
+            preco: precoTotal,
+            preco_normal: produtoAtual.preco_normal,
+            preco_mini: produtoAtual.preco_mini || 0,
+            quantidade: quantidade,
+            tamanho: tamanho,
+            observacao: observacoes,
+            ingredientes_adicionados: ingredientesAdicionados,
+            ingredientes_removidos: ingredientesRemovidos
+        };
+
+        const modificado = ingredientesAdicionados.length > 0 || ingredientesRemovidos.length > 0 || observacoes.trim() !== '';
+        if (modificado) {
+            this.carrinho.push(itemCarrinho);
+        } else {
+            const existente = this.carrinho.findIndex(item =>
+                parseInt(item.id) === parseInt(produtoId) &&
+                (item.tamanho || 'normal') === tamanho &&
+                (!item.ingredientes_adicionados || item.ingredientes_adicionados.length === 0) &&
+                (!item.ingredientes_removidos || item.ingredientes_removidos.length === 0) &&
+                !item.observacao
+            );
+            if (existente >= 0) this.carrinho[existente].quantidade += quantidade;
+            else this.carrinho.push(itemCarrinho);
+        }
+
+        this.updateCarrinho();
+        this.produtoAtualPersonalizacao = null;
+        modal.classList.remove('aberto');
+        setTimeout(() => modal.remove(), 220);
+        if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) {} }
+        const bar = document.getElementById('mp-cartbar');
+        if (bar) { bar.classList.remove('pop'); void bar.offsetWidth; bar.classList.add('pop'); }
+    }
+
+    updateCarrinho() {
+        const total = this.carrinho.reduce((sum, item) => sum + (item.preco * item.quantidade), 0);
+        const itens = this.carrinho.reduce((sum, item) => sum + item.quantidade, 0);
+        const texto = 'R$ ' + this.fmt(total);
+
+        document.getElementById('mobile-total').textContent = texto;
+        document.getElementById('mobile-itens').textContent = itens;
+        const sheetTotal = document.getElementById('mp-sheet-total');
+        if (sheetTotal) sheetTotal.textContent = texto;
+
+        document.getElementById('mp-cartbar')?.classList.toggle('visivel', itens > 0);
+        document.getElementById('mp-sheet-foot')?.classList.toggle('vazio', itens === 0);
+        ['mp-appbar-badge', 'mp-tab-badge'].forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.textContent = itens;
+            el.hidden = itens === 0;
+        });
+        this.container?.classList.toggle('com-itens', itens > 0);
+
+        this.renderCarrinho();
+        this.refreshBadgesProdutos();
+    }
+
+    itemCarrinhoHTML(item, index) {
+        const adicionados = (item.ingredientes_adicionados || []).map(ing => {
+            const n = typeof ing === 'string' ? ing : (ing.nome || 'Ingrediente');
+            const p = typeof ing === 'object' && ing.preco_adicional ? ` (+R$ ${this.fmt(ing.preco_adicional)})` : '';
+            return `<span class="mp-tag add">+ ${this.esc(n)}${p}</span>`;
+        }).join('');
+        const removidos = (item.ingredientes_removidos || []).map(ing => {
+            const n = typeof ing === 'string' ? ing : (ing.nome || 'Ingrediente');
+            return `<span class="mp-tag rem">− ${this.esc(n)}</span>`;
+        }).join('');
+
+        return `
+            <div class="mobile-carrinho-item">
+                <div class="mobile-carrinho-item-info">
+                    <p class="mobile-carrinho-item-nome">${this.esc(item.nome)}${item.tamanho && item.tamanho !== 'normal' ? ` <small>(${this.esc(item.tamanho)})</small>` : ''}</p>
+                    ${adicionados || removidos ? `<div class="mp-tags">${adicionados}${removidos}</div>` : ''}
+                    ${item.observacao ? `<p class="mp-obs">Obs: ${this.esc(item.observacao)}</p>` : ''}
+                    <p class="mobile-carrinho-item-preco">R$ ${this.fmt(item.preco * item.quantidade)}</p>
+                </div>
+                <div class="mobile-carrinho-item-controls">
+                    <div class="mobile-carrinho-qty">
+                        <button type="button" class="mobile-carrinho-btn-qty" onclick="mobilePedido.alterarQuantidadePorIndex(${index}, -1)" aria-label="Diminuir"><i class="fas fa-minus"></i></button>
+                        <span class="mobile-carrinho-qty-value">${item.quantidade}</span>
+                        <button type="button" class="mobile-carrinho-btn-qty" onclick="mobilePedido.alterarQuantidadePorIndex(${index}, 1)" aria-label="Aumentar"><i class="fas fa-plus"></i></button>
+                    </div>
+                    <button type="button" class="mobile-carrinho-remove" onclick="mobilePedido.removerItemPorIndex(${index})" aria-label="Remover"><i class="fas fa-trash"></i></button>
+                </div>
+            </div>
+        `;
+    }
+
+    renderCarrinho() {
+        const content = document.getElementById('mobile-carrinho-content');
+        const modalContent = document.getElementById('mobile-carrinho-items');
+        if (!content || !modalContent) return;
+
+        if (this.carrinho.length === 0) {
+            const vazio = `
+                <div class="mp-empty">
+                    <i class="fas fa-bag-shopping"></i>
+                    <p>Nenhum item ainda</p>
+                    <button type="button" class="mp-btn-ghost" onclick="mobilePedido.hideCarrinhoModal(); mobilePedido.switchTab('produtos')">Ver produtos</button>
+                </div>`;
+            content.innerHTML = vazio;
+            modalContent.innerHTML = vazio;
+            return;
+        }
+
+        const itens = this.carrinho.map((item, index) => this.itemCarrinhoHTML(item, index)).join('');
+
+        content.innerHTML = `
+            ${itens}
+            <label class="mp-label" for="mobile-observacao">Observação do pedido</label>
+            <textarea id="mobile-observacao" class="mp-input" rows="2" placeholder="Ex.: tudo para viagem">${this.esc(this.observacaoPedido || '')}</textarea>
+        `;
+        content.querySelector('#mobile-observacao')?.addEventListener('input', (e) => { this.observacaoPedido = e.target.value; });
+        modalContent.innerHTML = itens;
+    }
+
+    switchTab(tabName) {
+        document.querySelectorAll('.mobile-tab').forEach(tab => {
+            tab.classList.toggle('active', tab.dataset.tab === tabName);
+        });
+        document.querySelectorAll('.mobile-tab-content').forEach(content => {
+            content.classList.toggle('active', content.id === `tab-${tabName}`);
+        });
+        this.currentTab = tabName;
+        if (this.container) this.container.dataset.tab = tabName;
+        this.hideCarrinhoModal();
+    }
+
+    showCarrinhoModal() {
+        document.getElementById('mobile-carrinho-modal').classList.add('active');
+    }
+
+    hideCarrinhoModal() {
+        document.getElementById('mobile-carrinho-modal')?.classList.remove('active');
+    }
+
+    finalizarPedido() {
+        if (this.enviando) return;
+        if (!this.mesaSelecionada) {
+            this.hideCarrinhoModal();
+            this.showFeedback('Selecione uma mesa primeiro', 'warning');
+            this.switchTab('mesas');
+            return;
+        }
+        if (this.carrinho.length === 0) {
+            this.hideCarrinhoModal();
+            this.showFeedback('Adicione produtos ao pedido', 'warning');
+            this.switchTab('produtos');
+            return;
+        }
+        this.enviarPedido();
+    }
+
+    async enviarPedido() {
+        const observacao = document.getElementById('mobile-observacao')?.value || this.observacaoPedido || '';
+        const dadosCliente = this.obterDadosCliente();
+
+        if (this.mesaSelecionada.id === 'delivery' && !dadosCliente) {
+            this.hideCarrinhoModal();
+            this.showFeedback('Para delivery, preencha os dados do cliente e o endereço', 'warning');
+            this.switchTab('cliente');
+            return;
+        }
+
+        this.enviando = true;
+        this.container?.classList.add('enviando');
+        try {
+            const formData = new URLSearchParams();
+            formData.append('action', 'criar_pedido');
+            formData.append('mesa_id', this.mesaSelecionada.id);
+            formData.append('itens', JSON.stringify(this.carrinho));
+            formData.append('observacao', observacao);
+            if (dadosCliente) {
+                formData.append('dados_cliente', JSON.stringify(dadosCliente));
+            }
+
+            const response = await fetch('index.php?action=pedidos', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: formData
+            });
+            const result = await response.json();
+
+            if (!result.success) {
+                throw new Error(result.error || result.message || 'Erro ao criar pedido');
+            }
+
+            const mesaParaImprimir = this.mesaSelecionada;
+            const carrinhoParaImprimir = [...this.carrinho];
+            this.hideCarrinhoModal();
+            this.limparCarrinho();
+            if (navigator.vibrate) { try { navigator.vibrate([15, 40, 15]); } catch (e) {} }
+
+            // Já foi para as impressoras cadastradas (Central de Impressão): não pergunta de novo no celular
+            const jaImpresso = result.impressao_automatica > 0;
+            const imprimir = jaImpresso ? false : await this.dialogo({
+                icone: 'fa-circle-check',
+                titulo: 'Pedido enviado!',
+                texto: 'Deseja imprimir o cupom?',
+                ok: 'Imprimir',
+                cancelar: 'Agora não'
+            });
+            if (jaImpresso) this.showFeedback('Pedido enviado para a impressora');
+            if (imprimir) {
+                const pedidoId = result.pedido_id || result.pedido?.idpedido || result.pedido?.id;
+                this.imprimirPedido(pedidoId, mesaParaImprimir, carrinhoParaImprimir);
+            }
+
+            setTimeout(() => {
+                window.location.href = window.dashboardUrl || 'index.php?view=dashboard';
+            }, imprimir ? 1500 : 300);
+        } catch (error) {
+            console.error('Erro ao enviar pedido:', error);
+            this.showFeedback('Não foi possível criar o pedido: ' + error.message, 'error');
+        } finally {
+            this.enviando = false;
+            this.container?.classList.remove('enviando');
+        }
+    }
+
+    limparCarrinho() {
+        this.carrinho = [];
+        this.mesaSelecionada = null;
+        this.observacaoPedido = '';
+        this.updateCarrinho();
+        this.switchTab('mesas');
+        document.querySelectorAll('.mobile-mesa-card').forEach(card => card.classList.remove('selected'));
+        this.atualizarMesaPill();
+    }
+
+    dialogo({ icone = 'fa-circle-question', titulo = '', texto = '', ok = 'OK', cancelar = '' }) {
+        return new Promise(resolve => {
+            const d = document.createElement('div');
+            d.className = 'mp-dialog';
+            d.innerHTML = `
+                <div class="mp-backdrop"></div>
+                <div class="mp-dialog-box" role="dialog" aria-modal="true">
+                    <div class="mp-dialog-ico"><i class="fas ${icone}"></i></div>
+                    <h3>${this.esc(titulo)}</h3>
+                    <p>${this.esc(texto)}</p>
+                    <div class="mp-dialog-btns">
+                        ${cancelar ? `<button type="button" class="mp-btn-ghost" data-r="0">${this.esc(cancelar)}</button>` : ''}
+                        <button type="button" class="mp-cta" data-r="1">${this.esc(ok)}</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(d);
+            requestAnimationFrame(() => d.classList.add('aberto'));
+            d.addEventListener('click', (e) => {
+                const b = e.target.closest('[data-r]');
+                if (!b) return;
+                d.classList.remove('aberto');
+                setTimeout(() => d.remove(), 200);
+                resolve(b.dataset.r === '1');
+            });
+        });
+    }
+
+    scrollToTop() {
+        const ativo = document.querySelector('.mobile-tab-content.active');
+        if (ativo) ativo.scrollTop = 0;
+    }
+
+    showFeedback(message, type = 'success') {
+        const host = document.getElementById('mp-toasts') || document.body;
+        const toast = document.createElement('div');
+        toast.className = 'mp-toast ' + type;
+        const icone = type === 'warning' ? 'fa-triangle-exclamation' : (type === 'error' ? 'fa-circle-xmark' : 'fa-circle-check');
+        toast.innerHTML = `<i class="fas ${icone}"></i><span></span>`;
+        toast.querySelector('span').textContent = message;
+        host.appendChild(toast);
+        requestAnimationFrame(() => toast.classList.add('aberto'));
+        setTimeout(() => { toast.classList.remove('aberto'); setTimeout(() => toast.remove(), 250); }, type === 'success' ? 1800 : 3200);
+    }
+
+    bindEvents() {
+        document.querySelectorAll('.mobile-tab').forEach(tab => {
+            tab.addEventListener('click', (e) => this.switchTab(e.currentTarget.dataset.tab));
+        });
+
+        document.getElementById('mobile-mesas-grid').addEventListener('click', (e) => {
+            const desv = e.target.closest('[data-desvincular]');
+            if (desv) { e.stopPropagation(); this.desvincularComanda(desv.dataset.desvincular); return; }
+            const card = e.target.closest('.mobile-mesa-card');
+            if (card) this.selecionarMesa(card.dataset.mesaId, card.dataset.mesaNome);
+        });
+
+        document.getElementById('mobile-produtos-grid').addEventListener('click', (e) => {
+            const card = e.target.closest('.mobile-produto-card');
+            if (!card) return;
+            const p = this.produtosPorId[parseInt(card.dataset.id)];
+            if (!p) return;
+            const id = parseInt(p.id);
+            const preco = this.precoDoProduto(p);
+            const btn = e.target.closest('.mp-add');
+            if (btn) {
+                this.adicionarProdutoRapido(id, p.nome || 'Produto', preco, btn);
+            } else {
+                this.personalizarProduto(id, p.nome || 'Produto', preco, p.ingredientes || []);
+            }
+        });
+
+        const searchInput = document.getElementById('mobile-search-produtos');
+        if (searchInput) {
+            let timer;
+            searchInput.addEventListener('input', (e) => {
+                clearTimeout(timer);
+                const query = e.target.value.trim();
+                timer = setTimeout(() => this.loadProdutos(query, this.categoriaAtiva), 200);
+            });
+            searchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') { e.preventDefault(); searchInput.blur(); }
+            });
+        }
+
+        document.getElementById('mp-chips').addEventListener('click', (e) => {
+            const chip = e.target.closest('.mp-chip');
+            if (!chip) return;
+            this.categoriaAtiva = chip.dataset.id || '';
+            document.querySelectorAll('#mp-chips .mp-chip').forEach(c => c.classList.toggle('active', c === chip));
+            const query = document.getElementById('mobile-search-produtos')?.value.trim() || '';
+            this.loadProdutos(query, this.categoriaAtiva);
+        });
+    }
+
+    loadCategorias() {
+        const chips = document.getElementById('mp-chips');
+        if (!chips) return;
+        const categorias = Array.isArray(window.categoriasData) ? window.categoriasData : [];
+        chips.innerHTML = '<button type="button" class="mp-chip active" data-id="">Todas</button>' +
+            categorias.map(cat => `<button type="button" class="mp-chip" data-id="${this.esc(cat.id)}">${this.esc(cat.nome)}</button>`).join('');
+    }
+
     async loadMesas() {
         try {
             const response = await fetch('api/mesas.php');
@@ -309,7 +1016,7 @@ class MobilePedidoInterface {
             this.renderMesas();
         }
     }
-    
+
     async loadProdutos(query = '', categoriaId = '') {
         try {
             console.log('🔄 Carregando produtos...', { query, categoriaId });
@@ -402,547 +1109,7 @@ class MobilePedidoInterface {
             }
         }
     }
-    
-    renderMesas() {
-        const grid = document.getElementById('mobile-mesas-grid');
-        if (!grid) return;
-        
-        let html = this.mesas.map(mesa => `
-            <div class="mobile-mesa-card ${mesa.status}" 
-                 data-mesa-id="${mesa.id_mesa}" 
-                 onclick="mobilePedido.selecionarMesa('${mesa.id_mesa}', '${mesa.nome}')">
-                <div class="mobile-mesa-numero">${mesa.nome}</div>
-                <div class="mobile-mesa-status">${mesa.status === 'livre' ? 'Livre' : 'Ocupada'}</div>
-            </div>
-        `).join('');
-        
-        // Adicionar opção de Delivery
-        html += `
-            <div class="mobile-mesa-card livre" 
-                 data-mesa-id="delivery" 
-                 onclick="mobilePedido.selecionarMesa('delivery', 'Delivery')">
-                <div class="mobile-mesa-numero">
-                    <i class="fas fa-motorcycle me-1"></i> Delivery
-                </div>
-                <div class="mobile-mesa-status">Disponível</div>
-            </div>
-        `;
-        
-        grid.innerHTML = html;
-    }
-    
-    renderProdutos() {
-        console.log('🎨 Renderizando produtos...');
-        const grid = document.getElementById('mobile-produtos-grid');
-        console.log('📋 Grid encontrado:', grid);
-        
-        if (!grid) {
-            console.error('❌ Grid mobile-produtos-grid não encontrado!');
-            return;
-        }
-        
-        console.log('🍔 Produtos para renderizar:', this.produtos);
-        
-        if (this.produtos.length === 0) {
-            console.log('⚠️ Nenhum produto para renderizar');
-            grid.innerHTML = '<p style="text-align: center; color: #666; margin-top: 50px;">Nenhum produto encontrado</p>';
-            return;
-        }
-        
-        const html = this.produtos.map(produto => {
-            // Verificar e corrigir dados do produto - usar preco_normal
-            const preco = produto.preco_normal || produto.preco || produto.valor || 0;
-            const nome = produto.nome || 'Produto';
-            const categoria = produto.categoria_nome || produto.categoria || 'Geral';
-            const id = produto.id || Math.random();
-            const ingredientes = produto.ingredientes || [];
-            
-            // Escapar nome para evitar problemas com aspas
-            const nomeEscapado = nome.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-            
-            console.log('🔍 Produto:', { id, nome, preco, categoria, ingredientes: ingredientes.length });
-            
-            return `
-                <div class="mobile-produto-card">
-                    <div class="mobile-produto-categoria">${categoria}</div>
-                    <div class="mobile-produto-nome">${nome}</div>
-                    <div class="mobile-produto-preco">R$ ${parseFloat(preco).toFixed(2).replace('.', ',')}</div>
-                    <div class="mobile-produto-botoes">
-                        <button class="mobile-btn-personalizar" onclick="mobilePedido.personalizarProduto(${id}, '${nomeEscapado}', ${preco}, ${JSON.stringify(ingredientes).replace(/"/g, '&quot;')})">
-                            <i class="fas fa-cog"></i> Personalizar
-                        </button>
-                        <button class="mobile-btn-adicionar" onclick="mobilePedido.adicionarProdutoRapido(${id}, '${nomeEscapado}', ${preco})">
-                            <i class="fas fa-plus"></i> Adicionar
-                        </button>
-                    </div>
-                </div>
-            `;
-        }).join('');
-        
-        console.log('📝 HTML gerado:', html);
-        grid.innerHTML = html;
-        console.log('✅ Produtos renderizados com sucesso!');
-    }
-    
-    selecionarMesa(mesaId, mesaNome) {
-        // Verificar se a mesa está ocupada (exceto delivery)
-        if (mesaId !== 'delivery') {
-            const mesaCard = document.querySelector(`[data-mesa-id="${mesaId}"]`);
-            if (mesaCard && mesaCard.classList.contains('ocupada')) {
-                alert('Esta mesa está ocupada! Selecione uma mesa livre.');
-                return;
-            }
-        }
-        
-        this.mesaSelecionada = { id: mesaId, nome: mesaNome, tipo: mesaId === 'delivery' ? 'delivery' : 'mesa' };
-        
-        // Atualizar visual
-        document.querySelectorAll('.mobile-mesa-card').forEach(card => {
-            card.classList.remove('selected');
-        });
-        
-        const mesaCard = document.querySelector(`[data-mesa-id="${mesaId}"]`);
-        if (mesaCard) {
-            mesaCard.classList.add('selected');
-        }
-        
-        // Atualizar header
-        const mesaInfo = document.getElementById('mesa-info');
-        if (mesaInfo) {
-            if (mesaId === 'delivery') {
-                mesaInfo.textContent = 'Delivery';
-            } else {
-                mesaInfo.textContent = `Mesa: ${mesaNome}`;
-            }
-        }
-        
-        // Mostrar/ocultar campos de endereço baseado no tipo
-        const enderecoSection = document.getElementById('mobile-endereco-section');
-        if (enderecoSection) {
-            if (mesaId === 'delivery') {
-                enderecoSection.style.display = 'block';
-            } else {
-                enderecoSection.style.display = 'none';
-                // Limpar campos de endereço se não for delivery
-                const camposEndereco = [
-                    'mobile-endereco-rua',
-                    'mobile-endereco-bairro',
-                    'mobile-endereco-cidade',
-                    'mobile-endereco-estado',
-                    'mobile-endereco-cep',
-                    'mobile-endereco-referencia'
-                ];
-                camposEndereco.forEach(id => {
-                    const campo = document.getElementById(id);
-                    if (campo) campo.value = '';
-                });
-            }
-        }
-        
-        // Ir para aba de produtos
-        this.switchTab('produtos');
-    }
-    
-    async personalizarProduto(produtoId, nome, preco, ingredientes) {
-        if (!this.mesaSelecionada) {
-            alert('Selecione uma mesa primeiro!');
-            this.switchTab('mesas');
-            return;
-        }
-        
-        // Buscar dados completos do produto via AJAX (igual desktop)
-        try {
-            console.log('🔄 Buscando dados do produto:', produtoId);
-            const response = await fetch('mvc/ajax/produtos_fix.php', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                },
-                body: 'action=buscar_produto&produto_id=' + produtoId
-            });
-            
-            const data = await response.json();
-            console.log('📦 Dados do produto recebidos:', data);
-            
-            if (data.success) {
-                // Usar ingredientes do produto e todos os ingredientes disponíveis
-                const ingredientesProduto = data.ingredientes || ingredientes || [];
-                const todosIngredientes = data.todos_ingredientes || window.todosIngredientes || [];
-                
-                // Atualizar preço se necessário
-                const precoAtualizado = parseFloat(data.produto.preco_normal || preco);
-                const precoMini = parseFloat(data.produto.preco_mini || 0);
-                
-                // Mostrar modal de personalização com ingredientes reais
-                this.showPersonalizacaoModal(produtoId, nome, precoAtualizado, ingredientesProduto, todosIngredientes, precoMini);
-            } else {
-                // Fallback para ingredientes passados
-                this.showPersonalizacaoModal(produtoId, nome, preco, ingredientes || [], window.todosIngredientes || []);
-            }
-        } catch (error) {
-            console.error('❌ Erro ao buscar produto:', error);
-            // Fallback para ingredientes passados
-            this.showPersonalizacaoModal(produtoId, nome, preco, ingredientes || [], window.todosIngredientes || []);
-        }
-    }
-    
-    adicionarProdutoRapido(produtoId, nome, preco) {
-        if (!this.mesaSelecionada) {
-            alert('Selecione uma mesa primeiro!');
-            this.switchTab('mesas');
-            return;
-        }
-        
-        // Adicionar diretamente sem personalização
-        const itemExistente = this.carrinho.find(item => item.id === produtoId);
-        
-        if (itemExistente) {
-            itemExistente.quantidade++;
-        } else {
-            this.carrinho.push({
-                id: produtoId,  // Usar 'id' como o desktop
-                nome,
-                preco,
-                quantidade: 1,
-                observacao: ''  // Usar 'observacao' como o desktop
-            });
-        }
-        
-        this.updateCarrinho();
-        this.showFeedback('Produto adicionado!');
-    }
-    
-    showPersonalizacaoModal(produtoId, nome, preco, ingredientesProduto = [], todosIngredientes = [], precoMini = 0) {
-        // Usar TODOS os ingredientes disponíveis (igual desktop)
-        const todosIngredientesDisponiveis = todosIngredientes.length > 0 ? todosIngredientes : (window.todosIngredientes || []);
-        const ingredientesDoProduto = ingredientesProduto.length > 0 ? ingredientesProduto : [];
-        
-        console.log('🍔 Ingredientes do produto:', ingredientesDoProduto);
-        console.log('🍔 Todos os ingredientes disponíveis:', todosIngredientesDisponiveis);
-        
-        if (!todosIngredientesDisponiveis || todosIngredientesDisponiveis.length === 0) {
-            // Se não houver ingredientes, mostrar mensagem
-            alert('Não há ingredientes disponíveis para personalizar.');
-            return;
-        }
-        
-        // Salvar dados do produto para uso no modal
-        this.produtoAtualPersonalizacao = {
-            id: produtoId,
-            nome: nome,
-            preco: preco,
-            preco_normal: preco,
-            preco_mini: precoMini,
-            ingredientes_originais: [...ingredientesDoProduto]
-        };
-        
-        // Criar modal de personalização
-        const modal = document.createElement('div');
-        modal.className = 'mobile-personalizacao-modal';
-        modal.style.cssText = `
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(0,0,0,0.5);
-            z-index: 3000;
-            display: flex;
-            align-items: flex-end;
-        `;
-        
-        // Criar lista de ingredientes clicáveis (igual desktop)
-        const ingredientesHTML = todosIngredientesDisponiveis.map(ing => {
-            // Verificar se este ingrediente já está no produto
-            const jaEstaNoProduto = ingredientesDoProduto.some(ingProduto => {
-                const ingId = typeof ingProduto === 'object' ? ingProduto.id : ingProduto;
-                return ingId == ing.id;
-            });
-            const precoAdicional = parseFloat(ing.preco_adicional || 0);
-            
-            console.log(`🔍 Inicializando ingrediente: ${ing.nome}`, {
-                id: ing.id,
-                jaEstaNoProduto,
-                ingredientesDoProduto: ingredientesDoProduto.map(i => ({ 
-                    id: typeof i === 'object' ? i.id : i, 
-                    nome: typeof i === 'object' ? i.nome : i 
-                }))
-            });
-            
-            return `
-                <div class="mobile-ingrediente-item" 
-                     data-ingrediente-id="${ing.id}" 
-                     data-ingrediente-nome="${ing.nome}"
-                     data-preco-adicional="${precoAdicional}"
-                     data-ja-estava="${jaEstaNoProduto}"
-                     style="display: flex; justify-content: space-between; align-items: center; padding: 12px; border-bottom: 1px solid #eee; cursor: pointer; transition: all 0.3s;"
-                     onclick="mobilePedido.toggleIngrediente(this)">
-                    <div style="display: flex; align-items: center; gap: 10px;">
-                        <div class="mobile-ingrediente-status" style="width: 20px; height: 20px; border-radius: 50%; border: 2px solid #ddd; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold;">
-                            <span class="status-icon">${jaEstaNoProduto ? '✓' : '○'}</span>
-                        </div>
-                        <span style="font-weight: 500; font-size: 14px;">
-                            ${ing.nome}
-                            ${precoAdicional > 0 ? ` (+R$ ${precoAdicional.toFixed(2)})` : ''}
-                        </span>
-                    </div>
-                    <div class="mobile-ingrediente-tipo" style="padding: 4px 12px; border-radius: 15px; font-size: 12px; font-weight: 600; ${jaEstaNoProduto ? 'background: #d4edda; color: #155724;' : 'background: #f8d7da; color: #721c24;'}">
-                        ${jaEstaNoProduto ? 'COM' : 'SEM'}
-                    </div>
-                </div>
-            `;
-        }).join('');
-        
-        modal.innerHTML = `
-            <div style="background: white; width: 100%; border-radius: 20px 20px 0 0; padding: 20px; max-height: 80vh; overflow-y: auto;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                    <h3 style="margin: 0; font-size: 18px;">Personalizar ${nome}</h3>
-                    <button onclick="this.closest('.mobile-personalizacao-modal').remove()" style="background: none; border: none; font-size: 24px; color: #666; cursor: pointer;">×</button>
-                </div>
-                
-                <div style="margin-bottom: 20px;">
-                    <h4 style="margin: 0 0 10px 0; color: #333;">${nome}</h4>
-                    <p style="margin: 0; color: #666; font-size: 16px;">
-                        Normal: R$ ${parseFloat(preco).toFixed(2)}
-                        ${precoMini > 0 ? ` | Mini: R$ ${parseFloat(precoMini).toFixed(2)}` : ''}
-                    </p>
-                    <div style="margin-top: 10px;">
-                        <label style="display: block; margin-bottom: 5px; font-weight: 600;">Tamanho:</label>
-                        <select id="mobile-tamanho-item" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 8px;">
-                            <option value="normal">Normal</option>
-                            ${precoMini > 0 ? '<option value="mini">Mini</option>' : ''}
-                        </select>
-                    </div>
-                </div>
-                
-                <div style="margin-bottom: 20px;">
-                    <h5 style="margin: 0 0 15px 0; color: #333; font-size: 16px;">Ingredientes:</h5>
-                    <div style="background: #f8f9fa; border-radius: 8px; overflow: hidden;">
-                        ${ingredientesHTML}
-                    </div>
-                </div>
-                
-                <div style="margin-bottom: 20px;">
-                    <label style="display: block; margin-bottom: 8px; font-weight: 600;">Quantidade:</label>
-                    <div style="display: flex; align-items: center; gap: 15px; background: #f8f9fa; border-radius: 8px; padding: 10px;">
-                        <button onclick="this.parentElement.querySelector('.qty-value').textContent = Math.max(1, parseInt(this.parentElement.querySelector('.qty-value').textContent) - 1)" style="background: #6f42c1; color: white; border: none; border-radius: 50%; width: 30px; height: 30px; cursor: pointer;">-</button>
-                        <span class="qty-value" style="font-size: 18px; font-weight: 600; min-width: 30px; text-align: center;">1</span>
-                        <button onclick="this.parentElement.querySelector('.qty-value').textContent = parseInt(this.parentElement.querySelector('.qty-value').textContent) + 1" style="background: #6f42c1; color: white; border: none; border-radius: 50%; width: 30px; height: 30px; cursor: pointer;">+</button>
-                    </div>
-                </div>
-                
-                <div style="margin-bottom: 20px;">
-                    <label style="display: block; margin-bottom: 8px; font-weight: 600;">Observações adicionais:</label>
-                    <textarea id="observacoes" placeholder="Ex: Bem assado, sem sal..." style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; resize: vertical; min-height: 60px;"></textarea>
-                </div>
-                
-                <div style="display: flex; gap: 10px;">
-                    <button onclick="this.closest('.mobile-personalizacao-modal').remove()" style="flex: 1; padding: 12px; background: #6c757d; color: white; border: none; border-radius: 8px; cursor: pointer;">Cancelar</button>
-                    <button onclick="mobilePedido.confirmarPersonalizacao(${produtoId}, '${nome}', ${preco}, this.closest('.mobile-personalizacao-modal'))" style="flex: 1; padding: 12px; background: #28a745; color: white; border: none; border-radius: 8px; cursor: pointer;">Adicionar</button>
-                </div>
-            </div>
-        `;
-        
-        document.body.appendChild(modal);
-    }
-    
-    toggleIngrediente(element) {
-        const ingredienteId = parseInt(element.dataset.ingredienteId);
-        const ingredienteNome = element.dataset.ingredienteNome;
-        const jaEstava = element.dataset.jaEstava === 'true';
-        
-        // Alternar estado
-        const statusIcon = element.querySelector('.status-icon');
-        const tipoDiv = element.querySelector('.mobile-ingrediente-tipo');
-        const statusDiv = element.querySelector('.mobile-ingrediente-status');
-        
-        // Verificar estado atual
-        const atualmenteCom = tipoDiv.textContent === 'COM';
-        const novoEstado = !atualmenteCom;
-        
-        // Atualizar visual
-        if (novoEstado) {
-            statusIcon.textContent = '✓';
-            tipoDiv.textContent = 'COM';
-            tipoDiv.style.background = '#d4edda';
-            tipoDiv.style.color = '#155724';
-            statusDiv.style.borderColor = '#28a745';
-            statusDiv.style.backgroundColor = '#d4edda';
-        } else {
-            statusIcon.textContent = '○';
-            tipoDiv.textContent = 'SEM';
-            tipoDiv.style.background = '#f8d7da';
-            tipoDiv.style.color = '#721c24';
-            statusDiv.style.borderColor = '#dc3545';
-            statusDiv.style.backgroundColor = '#f8d7da';
-        }
-        
-        // Adicionar efeito visual
-        element.style.transform = 'scale(0.98)';
-        setTimeout(() => {
-            element.style.transform = 'scale(1)';
-        }, 150);
-    }
-    
-    confirmarPersonalizacao(produtoId, nome, preco, modal) {
-        const quantidade = parseInt(modal.querySelector('.qty-value').textContent);
-        const observacoes = modal.querySelector('#observacoes').value;
-        const tamanho = modal.querySelector('#mobile-tamanho-item')?.value || 'normal';
-        
-        // Obter dados do produto atual
-        const produtoAtual = this.produtoAtualPersonalizacao || { preco_normal: preco, preco_mini: 0 };
-        const precoBase = tamanho === 'mini' && produtoAtual.preco_mini > 0 ? produtoAtual.preco_mini : produtoAtual.preco_normal;
-        
-        // Capturar ingredientes adicionados e removidos (igual desktop)
-        const ingredientesAdicionados = [];
-        const ingredientesRemovidos = [];
-        const ingredientesItems = modal.querySelectorAll('.mobile-ingrediente-item');
-        
-        // Buscar ingredientes originais do produto
-        const ingredientesOriginais = produtoAtual.ingredientes_originais || [];
-        
-        ingredientesItems.forEach(item => {
-            const ingredienteId = parseInt(item.dataset.ingredienteId);
-            const ingredienteNome = item.dataset.ingredienteNome;
-            const precoAdicional = parseFloat(item.dataset.precoAdicional || 0);
-            const jaEstava = item.dataset.jaEstava === 'true';
-            
-            // Verificar estado atual (COM ou SEM)
-            const tipoDiv = item.querySelector('.mobile-ingrediente-tipo');
-            const atualmenteCom = tipoDiv.textContent.trim() === 'COM';
-            
-            // Só adicionar modificação se mudou de estado
-            if (jaEstava !== atualmenteCom) {
-                const ingredienteObj = {
-                    id: ingredienteId,
-                    nome: ingredienteNome,
-                    preco_adicional: precoAdicional
-                };
-                
-                if (atualmenteCom) {
-                    // Estava SEM, agora está COM = adicionado
-                    ingredientesAdicionados.push(ingredienteObj);
-                } else {
-                    // Estava COM, agora está SEM = removido
-                    ingredientesRemovidos.push(ingredienteObj);
-                }
-            }
-        });
-        
-        // Calcular preço total (produto base + apenas ingredientes adicionados)
-        let precoTotal = precoBase;
-        ingredientesAdicionados.forEach(ing => {
-            precoTotal += parseFloat(ing.preco_adicional);
-        });
-        
-        // Criar item do carrinho (igual desktop)
-        const itemCarrinho = {
-            id: produtoId,
-            nome: nome,
-            preco: precoTotal,
-            preco_normal: produtoAtual.preco_normal,
-            preco_mini: produtoAtual.preco_mini || 0,
-            quantidade: quantidade,
-            tamanho: tamanho,
-            observacao: observacoes,
-            ingredientes_adicionados: ingredientesAdicionados,
-            ingredientes_removidos: ingredientesRemovidos
-        };
-        
-        // Verificar se é produto personalizado (tem ingredientes modificados)
-        const temIngredientesModificados = ingredientesAdicionados.length > 0 || ingredientesRemovidos.length > 0;
-        
-        if (temIngredientesModificados) {
-            // Produto personalizado - sempre adicionar como novo item
-            this.carrinho.push(itemCarrinho);
-        } else {
-            // Produto normal - verificar se já existe
-            const existingIndex = this.carrinho.findIndex(item => 
-                item.id === produtoId && 
-                item.tamanho === tamanho &&
-                (!item.ingredientes_adicionados || item.ingredientes_adicionados.length === 0) &&
-                (!item.ingredientes_removidos || item.ingredientes_removidos.length === 0)
-            );
-            
-            if (existingIndex >= 0) {
-                this.carrinho[existingIndex].quantidade += quantidade;
-            } else {
-                this.carrinho.push(itemCarrinho);
-            }
-        }
-        
-        this.updateCarrinho();
-        this.showFeedback('Produto personalizado adicionado!');
-        modal.remove();
-        
-        // Limpar produto atual
-        this.produtoAtualPersonalizacao = null;
-    }
-    
-    updateCarrinho() {
-        const total = this.carrinho.reduce((sum, item) => sum + (item.preco * item.quantidade), 0);
-        const itens = this.carrinho.reduce((sum, item) => sum + item.quantidade, 0);
-        
-        document.getElementById('mobile-total').textContent = `R$ ${total.toFixed(2)}`;
-        document.getElementById('mobile-itens').textContent = `${itens} itens`;
-        
-        this.renderCarrinho();
-    }
-    
-    renderCarrinho() {
-        const content = document.getElementById('mobile-carrinho-content');
-        const modalContent = document.getElementById('mobile-carrinho-items');
-        
-        if (this.carrinho.length === 0) {
-            content.innerHTML = '<p style="text-align: center; color: #666; margin-top: 50px;">Carrinho vazio</p>';
-            modalContent.innerHTML = '<p style="text-align: center; color: #666; margin-top: 50px;">Carrinho vazio</p>';
-            return;
-        }
-        
-        const carrinhoHTML = this.carrinho.map((item, index) => {
-            // Usar estrutura igual ao desktop (ingredientes_adicionados e ingredientes_removidos)
-            const temModificacoes = (item.ingredientes_adicionados && item.ingredientes_adicionados.length > 0) || 
-                                   (item.ingredientes_removidos && item.ingredientes_removidos.length > 0);
-            
-            return `
-                <div class="mobile-carrinho-item">
-                    <div class="mobile-carrinho-item-info">
-                        <p class="mobile-carrinho-item-nome">${item.nome}</p>
-                        ${item.tamanho ? `<p style="font-size: 11px; color: #666; margin: 2px 0;">Tamanho: ${item.tamanho}</p>` : ''}
-                        ${temModificacoes ? `
-                            <div style="font-size: 12px; margin: 4px 0;">
-                                ${item.ingredientes_adicionados && item.ingredientes_adicionados.length > 0 ? item.ingredientes_adicionados.map(ing => {
-                                    const nome = typeof ing === 'string' ? ing : (ing.nome || 'Ingrediente');
-                                    const preco = typeof ing === 'object' && ing.preco_adicional ? parseFloat(ing.preco_adicional).toFixed(2).replace('.', ',') : '0,00';
-                                    return `<span style="display: inline-block; margin: 1px 2px; padding: 2px 6px; border-radius: 3px; font-size: 10px; font-weight: 600; background: #d4edda; color: #155724;">+${nome} (+R$ ${preco})</span>`;
-                                }).join('') : ''}
-                                ${item.ingredientes_removidos && item.ingredientes_removidos.length > 0 ? item.ingredientes_removidos.map(ing => {
-                                    const nome = typeof ing === 'string' ? ing : (ing.nome || 'Ingrediente');
-                                    return `<span style="display: inline-block; margin: 1px 2px; padding: 2px 6px; border-radius: 3px; font-size: 10px; font-weight: 600; background: #f8d7da; color: #721c24;">-${nome}</span>`;
-                                }).join('') : ''}
-                            </div>
-                        ` : ''}
-                        ${item.observacao ? `<p style="font-size: 11px; color: #666; margin: 2px 0;">Obs: ${item.observacao}</p>` : ''}
-                        <p class="mobile-carrinho-item-preco">R$ ${(item.preco * item.quantidade).toFixed(2).replace('.', ',')}</p>
-                    </div>
-                    <div class="mobile-carrinho-item-controls">
-                        <div class="mobile-carrinho-qty">
-                            <button class="mobile-carrinho-btn-qty" onclick="mobilePedido.alterarQuantidadePorIndex(${index}, -1)">-</button>
-                            <span class="mobile-carrinho-qty-value">${item.quantidade}</span>
-                            <button class="mobile-carrinho-btn-qty" onclick="mobilePedido.alterarQuantidadePorIndex(${index}, 1)">+</button>
-                        </div>
-                        <button class="mobile-carrinho-remove" onclick="mobilePedido.removerItemPorIndex(${index})">
-                            <i class="fas fa-trash"></i>
-                        </button>
-                    </div>
-                </div>
-            `;
-        }).join('');
-        
-        content.innerHTML = carrinhoHTML;
-        modalContent.innerHTML = carrinhoHTML;
-    }
-    
+
     alterarQuantidade(produtoId, delta) {
         const item = this.carrinho.find(item => item.id === produtoId);
         if (!item) return;
@@ -955,7 +1122,7 @@ class MobilePedidoInterface {
             this.updateCarrinho();
         }
     }
-    
+
     alterarQuantidadePorIndex(index, delta) {
         if (index < 0 || index >= this.carrinho.length) return;
         
@@ -967,42 +1134,18 @@ class MobilePedidoInterface {
             this.updateCarrinho();
         }
     }
-    
+
     removerItem(produtoId) {
         this.carrinho = this.carrinho.filter(item => item.id !== produtoId);
         this.updateCarrinho();
     }
-    
+
     removerItemPorIndex(index) {
         if (index < 0 || index >= this.carrinho.length) return;
         this.carrinho.splice(index, 1);
         this.updateCarrinho();
     }
-    
-    switchTab(tabName) {
-        // Atualizar abas
-        document.querySelectorAll('.mobile-tab').forEach(tab => {
-            tab.classList.remove('active');
-        });
-        document.querySelector(`[data-tab="${tabName}"]`).classList.add('active');
-        
-        // Atualizar conteúdo
-        document.querySelectorAll('.mobile-tab-content').forEach(content => {
-            content.classList.remove('active');
-        });
-        document.getElementById(`tab-${tabName}`).classList.add('active');
-        
-        this.currentTab = tabName;
-    }
-    
-    showCarrinhoModal() {
-        document.getElementById('mobile-carrinho-modal').classList.add('active');
-    }
-    
-    hideCarrinhoModal() {
-        document.getElementById('mobile-carrinho-modal').classList.remove('active');
-    }
-    
+
     buscarClientePorTelefone() {
         const telefone = document.getElementById('mobile-cliente-telefone')?.value.trim();
         if (!telefone) {
@@ -1056,7 +1199,7 @@ class MobilePedidoInterface {
                 this.showFeedback('Erro ao buscar cliente', 'error');
             });
     }
-    
+
     obterDadosCliente() {
         const nome = document.getElementById('mobile-cliente-nome')?.value.trim() || '';
         const telefone = document.getElementById('mobile-cliente-telefone')?.value.trim() || '';
@@ -1102,378 +1245,16 @@ class MobilePedidoInterface {
         
         return dados;
     }
-    
-    finalizarPedido() {
-        if (!this.mesaSelecionada) {
-            alert('Selecione uma mesa primeiro!');
-            this.switchTab('mesas');
-            return;
-        }
-        
-        if (this.carrinho.length === 0) {
-            alert('Adicione produtos ao carrinho!');
-            this.switchTab('produtos');
-            return;
-        }
-        
-        // Aqui você pode integrar com a API existente
-        this.enviarPedido();
-    }
-    
-    async enviarPedido() {
-        try {
-            console.log('📤 Enviando pedido...', {
-                mesa: this.mesaSelecionada,
-                carrinho: this.carrinho
-            });
-            
-            const pedidoData = {
-                mesa: this.mesaSelecionada.id,
-                itens: this.carrinho,
-                observacao: document.getElementById('observacaoPedido')?.value || ''
-            };
-            
-            console.log('📋 Dados do pedido:', pedidoData);
-            
-            // Obter dados do cliente
-            const dadosCliente = this.obterDadosCliente();
-            
-            // Se for delivery e não tiver dados do cliente, avisar
-            if (this.mesaSelecionada.id === 'delivery' && !dadosCliente) {
-                this.showFeedback('Para delivery, é necessário preencher os dados do cliente e endereço', 'warning');
-                this.switchTab('cliente');
-                return;
-            }
-            
-            // Usar a mesma API do desktop
-            const formData = new URLSearchParams();
-            formData.append('action', 'criar_pedido');
-            formData.append('mesa_id', this.mesaSelecionada.id);
-            formData.append('itens', JSON.stringify(this.carrinho));
-            formData.append('observacao', document.getElementById('observacaoPedido')?.value || '');
-            
-            // Adicionar dados do cliente se houver
-            if (dadosCliente) {
-                formData.append('dados_cliente', JSON.stringify(dadosCliente));
-            }
-            
-            const response = await fetch('index.php?action=pedidos', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'X-Requested-With': 'XMLHttpRequest'
-                },
-                body: formData
-            });
-            
-            console.log('📡 Resposta da API:', response.status, response.statusText);
-            
-            const result = await response.json();
-            console.log('📄 Resultado:', result);
-            
-            if (result.success) {
-                this.showFeedback('Pedido criado com sucesso!');
-                
-                // CAPTURAR DADOS ANTES DE LIMPAR
-                const mesaParaImprimir = this.mesaSelecionada;
-                const carrinhoParaImprimir = [...this.carrinho];
-                
-                this.limparCarrinho();
-                
-                // Perguntar se quer imprimir
-                const deveImprimir = confirm('Pedido criado! Deseja imprimir o cupom?');
-                if (deveImprimir) {
-                    const pedidoId = result.pedido_id || result.pedido?.idpedido || result.pedido?.id;
-                    this.imprimirPedido(pedidoId, mesaParaImprimir, carrinhoParaImprimir);
-                }
-                
-                // Redirecionar para dashboard após 2 segundos (para dar tempo da impressão se necessário)
-                setTimeout(() => {
-                    const dashboardUrl = window.dashboardUrl || 'index.php?view=dashboard';
-                    window.location.href = dashboardUrl;
-                }, 2000);
-            } else {
-                throw new Error(result.error || result.message || 'Erro ao criar pedido');
-            }
-        } catch (error) {
-            console.error('❌ Erro ao enviar pedido:', error);
-            alert('Erro ao criar pedido: ' + error.message);
-        }
-    }
-    
-    limparCarrinho() {
-        this.carrinho = [];
-        this.mesaSelecionada = null;
-        this.updateCarrinho();
-        this.switchTab('mesas');
-        
-        // Limpar seleção visual
-        document.querySelectorAll('.mobile-mesa-card').forEach(card => {
-            card.classList.remove('selected');
-        });
-        
-        document.getElementById('mesa-info').textContent = 'Selecione uma mesa';
-    }
-    
+
     getUsuarioNome() {
         // Usar nome do usuário passado pelo PHP
         return window.usuarioNome || 'Garçom';
     }
-    
-    imprimirPedido(pedidoId, mesaSelecionada, carrinho) {
-        console.log('🖨️ Imprimindo pedido:', pedidoId);
-        
-        // Criar janela de impressão
-        const printWindow = window.open('', '_blank', 'width=400,height=600');
-        
-        if (!printWindow) {
-            alert('Erro: Não foi possível abrir janela de impressão. Verifique se o popup está bloqueado.');
-            return;
-        }
-        
-        // HTML do cupom (versão simplificada para mobile)
-        const cupomHtml = `
-            <!DOCTYPE html>
-            <html>
-            <head>
-                <meta charset="UTF-8">
-                <title>Cupom - Pedido #${pedidoId}</title>
-                <style>
-                    body { 
-                        font-family: 'Courier New', monospace; 
-                        font-size: 18px; 
-                        margin: 15px; 
-                        padding: 15px;
-                        line-height: 1.5;
-                        font-weight: bold;
-                    }
-                    .header { 
-                        text-align: center; 
-                        border-bottom: 3px solid #000; 
-                        padding-bottom: 15px; 
-                        margin-bottom: 20px; 
-                    }
-                    .empresa { 
-                        font-weight: bold; 
-                        font-size: 24px; 
-                        margin-bottom: 8px;
-                    }
-                    .endereco {
-                        font-size: 18px;
-                        font-weight: bold;
-                    }
-                    .pedido-info { 
-                        margin: 15px 0; 
-                        font-size: 18px;
-                        font-weight: bold;
-                        background: #f0f0f0;
-                        padding: 10px;
-                        border-radius: 5px;
-                    }
-                    .item { 
-                        margin: 8px 0; 
-                        padding: 5px 0;
-                        border-bottom: 2px dotted #ccc;
-                    }
-                    .item-nome { 
-                        font-weight: bold; 
-                        font-size: 20px; 
-                    }
-                    .item-detalhes { 
-                        font-size: 18px; 
-                        margin-left: 15px; 
-                        margin-top: 5px;
-                        font-weight: bold;
-                    }
-                    .total { 
-                        border-top: 3px solid #000; 
-                        padding-top: 15px; 
-                        margin-top: 20px; 
-                        font-weight: bold; 
-                        font-size: 22px;
-                        text-align: center;
-                        background: #f0f0f0;
-                        padding: 15px;
-                        border-radius: 5px;
-                    }
-                    .footer { 
-                        text-align: center; 
-                        margin-top: 25px; 
-                        font-size: 16px; 
-                        font-weight: bold;
-                    }
-                    .usuario {
-                        font-size: 16px;
-                        font-weight: bold;
-                        color: #333;
-                        margin-top: 10px;
-                    }
-                    @media print { 
-                        body { 
-                            margin: 0; 
-                            padding: 10px; 
-                            font-size: 16px;
-                        }
-                        .empresa { font-size: 20px; }
-                        .total { font-size: 18px; }
-                    }
-                </style>
-            </head>
-            <body>
-                <div class="header">
-                    <div class="empresa">DIVINO LANCHES</div>
-                    <div>Rua das Flores, 123 - Centro</div>
-                </div>
-                
-                <div class="pedido-info">
-                    <strong>Pedido #${pedidoId}</strong><br>
-                    Mesa: ${mesaSelecionada.nome}<br>
-                    Data: ${new Date().toLocaleString('pt-BR')}<br>
-                    <div class="usuario">Atendente: ${this.getUsuarioNome()}</div>
-                </div>
-                
-                <div class="items">
-                    ${carrinho.map(item => `
-                        <div class="item">
-                            <div class="item-nome">${item.nome} x${item.quantidade}</div>
-                            <div class="item-detalhes">
-                                R$ ${(item.preco * item.quantidade).toFixed(2).replace('.', ',')}
-                                ${item.observacao ? `<br><small>${item.observacao}</small>` : ''}
-                            </div>
-                        </div>
-                    `).join('')}
-                </div>
-                
-                <div class="total">
-                    <strong>TOTAL: R$ ${carrinho.reduce((total, item) => total + (item.preco * item.quantidade), 0).toFixed(2).replace('.', ',')}</strong>
-                </div>
-                
-                <div class="footer">
-                    Obrigado pela preferência!<br>
-                    Volte sempre!
-                </div>
-            </body>
-            </html>
-        `;
-        
-        printWindow.document.write(cupomHtml);
-        printWindow.document.close();
-        
-        // Aguardar carregamento e imprimir
-        printWindow.addEventListener('load', function() {
-            setTimeout(() => {
-                printWindow.focus();
-                printWindow.print();
-                
-                // Fechar janela após impressão
-                setTimeout(() => {
-                    printWindow.close();
-                }, 3000);
-            }, 500);
-        });
-    }
-    
-    scrollToTop() {
-        document.querySelector('.mobile-tab-content.active').scrollTop = 0;
-    }
-    
-    showFeedback(message) {
-        // Criar toast de feedback
-        const toast = document.createElement('div');
-        toast.style.cssText = `
-            position: fixed;
-            top: 70px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #28a745;
-            color: white;
-            padding: 10px 20px;
-            border-radius: 20px;
-            z-index: 3000;
-            font-size: 14px;
-            font-weight: 500;
-        `;
-        toast.textContent = message;
-        
-        document.body.appendChild(toast);
-        
-        setTimeout(() => {
-            toast.remove();
-        }, 2000);
-    }
-    
-    bindEvents() {
-        // Eventos das abas
-        document.querySelectorAll('.mobile-tab').forEach(tab => {
-            tab.addEventListener('click', (e) => {
-                const tabName = e.currentTarget.dataset.tab;
-                this.switchTab(tabName);
-            });
-        });
-        
-        // Fechar modal ao clicar fora
-        document.getElementById('mobile-carrinho-modal').addEventListener('click', (e) => {
-            if (e.target.classList.contains('mobile-carrinho-modal')) {
-                this.hideCarrinhoModal();
-            }
-        });
-        
-        // Busca de produtos em tempo real (igual desktop)
-        const searchInput = document.getElementById('mobile-search-produtos');
-        console.log('🔍 Input de busca encontrado:', searchInput);
-        
-        if (searchInput) {
-            let searchTimeout;
-            
-            searchInput.addEventListener('input', (e) => {
-                clearTimeout(searchTimeout);
-                const query = e.target.value.trim();
-                console.log('🔍 Buscando produtos com query:', query);
-                
-                // Buscar em tempo real com debounce mínimo (150ms)
-                searchTimeout = setTimeout(() => {
-                    const categoriaId = document.getElementById('mobile-categoria-filter')?.value || '';
-                    console.log('🔍 Executando busca:', { query, categoriaId });
-                    this.loadProdutos(query, categoriaId);
-                }, 150);
-            });
-            
-            // Também buscar ao pressionar Enter
-            searchInput.addEventListener('keypress', (e) => {
-                if (e.key === 'Enter') {
-                    e.preventDefault();
-                    clearTimeout(searchTimeout);
-                    const query = e.target.value.trim();
-                    const categoriaId = document.getElementById('mobile-categoria-filter')?.value || '';
-                    console.log('🔍 Busca via Enter:', { query, categoriaId });
-                    this.loadProdutos(query, categoriaId);
-                }
-            });
-        } else {
-            console.error('❌ Input de busca não encontrado!');
-        }
-        
-        // Filtro de categoria
-        const categoriaFilter = document.getElementById('mobile-categoria-filter');
-        if (categoriaFilter) {
-            categoriaFilter.addEventListener('change', (e) => {
-                const categoriaId = e.target.value;
-                const query = document.getElementById('mobile-search-produtos')?.value.trim() || '';
-                this.loadProdutos(query, categoriaId);
-            });
-        }
-    }
-    
-    loadCategorias() {
-        // Carregar categorias para o filtro
-        if (window.categoriasData && Array.isArray(window.categoriasData)) {
-            const categoriaFilter = document.getElementById('mobile-categoria-filter');
-            if (categoriaFilter) {
-                const options = window.categoriasData.map(cat => 
-                    `<option value="${cat.id}">${cat.nome}</option>`
-                ).join('');
-                categoriaFilter.innerHTML = '<option value="">Todas as categorias</option>' + options;
-            }
+
+    imprimirPedido(pedidoId) {
+        // mesmo layout da pipeline de pedidos (assets/js/cupom-pedido.js)
+        if (window.CupomPedido) {
+            CupomPedido.imprimirPorId(pedidoId, typeof estabelecimento !== 'undefined' ? estabelecimento : undefined);
         }
     }
 }
@@ -1496,6 +1277,7 @@ window.addEventListener('resize', () => {
             mobileContainer.remove();
         }
         window.mobilePedido = null;
+        document.body.classList.remove('mp-ativo');
         
         // Mostrar conteúdo original
         const originalContent = document.querySelector('.main-content');

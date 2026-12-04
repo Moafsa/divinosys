@@ -14,6 +14,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require_once __DIR__ . '/../../system/Config.php';
 require_once __DIR__ . '/../../system/Database.php';
+require_once __DIR__ . '/../../system/IngredienteHelper.php';
+require_once __DIR__ . '/../../system/CategoriaHelper.php';
 
 try {
     $db = \System\Database::getInstance();
@@ -70,6 +72,29 @@ try {
                  ORDER BY nome",
                 [$tenantId, $filialId]
             );
+            
+            // Opcionais definidos na categoria do produto (NULL = regra geral, [] = nenhum, [ids] = só estes)
+            $opcionaisCategoria = ['modo' => 'auto', 'ids' => []];
+            if (!empty($produto['categoria_id'])) {
+                try {
+                    $linhaCat = $db->fetch("SELECT opcionais FROM categorias WHERE id = ?", [$produto['categoria_id']]);
+                    if ($linhaCat) {
+                        $opcionaisCategoria = \System\CategoriaHelper::opcionaisEfetivos($linhaCat['opcionais'], $produto['categoria_nome'] ?? '');
+                    }
+                } catch (\Exception $e) {
+                    // coluna ainda não criada: segue a regra geral
+                }
+            }
+            foreach ($todosIngredientes as &$ing) {
+                if ($opcionaisCategoria['modo'] === 'nenhum') {
+                    $ing['oferecer_adicional_efetivo'] = false;
+                } elseif ($opcionaisCategoria['modo'] === 'escolher') {
+                    $ing['oferecer_adicional_efetivo'] = in_array((int)$ing['id'], $opcionaisCategoria['ids'], true);
+                } else {
+                    $ing['oferecer_adicional_efetivo'] = \System\IngredienteHelper::oferecidoComoAdicional($ing);
+                }
+            }
+            unset($ing);
             
             echo json_encode([
                 'success' => true,

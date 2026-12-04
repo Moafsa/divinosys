@@ -160,7 +160,7 @@ class Fatura {
             'valor' => $payment_data['value'],
             'status' => $this->mapAsaasStatus($payment_data['status']),
             'data_vencimento' => $payment_data['dueDate'] ?? null,
-            'descricao' => $payment_data['description'] ?? 'Assinatura Divino Lanches',
+            'descricao' => $payment_data['description'] ?? 'Assinatura Divino Delivery',
             'webhook_data' => $webhook_data
         ];
         

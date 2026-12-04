@@ -80,13 +80,21 @@ if ($tenant) {
     if ($filial) {
         // Matriz user - get mesas for specific filial
         $mesas = $db->fetchAll(
-            "SELECT * FROM mesas WHERE tenant_id = ? AND filial_id = ? {$statusCondition} AND (tipo_atendimento != 'comanda' OR tipo_atendimento IS NULL OR (tipo_atendimento = 'comanda' AND cliente_nome IS NOT NULL)) ORDER BY CASE WHEN numero IS NOT NULL THEN numero ELSE NULLIF(regexp_replace(id_mesa, '\D', '', 'g'), '')::integer END",
+            "SELECT * FROM mesas WHERE tenant_id = ? AND filial_id = ? {$statusCondition} AND (tipo_atendimento != 'comanda' OR tipo_atendimento IS NULL OR (tipo_atendimento = 'comanda' AND (NULLIF(TRIM(cliente_nome), '') IS NOT NULL OR EXISTS (
+                SELECT 1 FROM pedido p WHERE p.idmesa::varchar = mesas.id_mesa AND p.tenant_id = mesas.tenant_id
+                AND (p.status IN ('Pendente','Em Preparo','Pronto','Entregue','Saiu para Entrega') OR COALESCE(TRIM(p.status), '') = '')
+                AND COALESCE(p.status_pagamento, '') != 'quitado'
+            )))) ORDER BY CASE WHEN numero IS NOT NULL THEN numero ELSE NULLIF(regexp_replace(id_mesa, '\D', '', 'g'), '')::integer END",
             [$tenant['id'], $filial['id']]
         );
     } else {
         // Fallback se não tiver filial especificada (admin geral)
         $mesas = $db->fetchAll(
-            "SELECT * FROM mesas WHERE tenant_id = ? AND (filial_id = ? OR filial_id IS NULL) {$statusCondition} AND (tipo_atendimento != 'comanda' OR tipo_atendimento IS NULL OR (tipo_atendimento = 'comanda' AND cliente_nome IS NOT NULL)) ORDER BY CASE WHEN numero IS NOT NULL THEN numero ELSE NULLIF(regexp_replace(id_mesa, '\D', '', 'g'), '')::integer END",
+            "SELECT * FROM mesas WHERE tenant_id = ? AND (filial_id = ? OR filial_id IS NULL) {$statusCondition} AND (tipo_atendimento != 'comanda' OR tipo_atendimento IS NULL OR (tipo_atendimento = 'comanda' AND (NULLIF(TRIM(cliente_nome), '') IS NOT NULL OR EXISTS (
+                SELECT 1 FROM pedido p WHERE p.idmesa::varchar = mesas.id_mesa AND p.tenant_id = mesas.tenant_id
+                AND (p.status IN ('Pendente','Em Preparo','Pronto','Entregue','Saiu para Entrega') OR COALESCE(TRIM(p.status), '') = '')
+                AND COALESCE(p.status_pagamento, '') != 'quitado'
+            )))) ORDER BY CASE WHEN numero IS NOT NULL THEN numero ELSE NULLIF(regexp_replace(id_mesa, '\D', '', 'g'), '')::integer END",
             [$tenant['id'], null]
         );
     }
@@ -98,7 +106,7 @@ if ($tenant) {
     try {
         if ($filial) {
             $reservas = $db->fetchAll(
-                "SELECT r.*, m.numero as mesa_numero, m.id_mesa, f.nome as filial_nome
+                "SELECT r.*, COALESCE(m.numero::text, m.id_mesa) as mesa_numero, m.id_mesa, f.nome as filial_nome
                  FROM reservas r
                  LEFT JOIN mesas m ON r.mesa_id = m.id
                  LEFT JOIN filiais f ON r.filial_id = f.id
@@ -111,7 +119,7 @@ if ($tenant) {
             );
         } else {
             $reservas = $db->fetchAll(
-                "SELECT r.*, m.numero as mesa_numero, m.id_mesa, f.nome as filial_nome
+                "SELECT r.*, COALESCE(m.numero::text, m.id_mesa) as mesa_numero, m.id_mesa, f.nome as filial_nome
                  FROM reservas r
                  LEFT JOIN mesas m ON r.mesa_id = m.id
                  LEFT JOIN filiais f ON r.filial_id = f.id
@@ -140,8 +148,9 @@ if ($tenant) {
              FROM pedido p 
              LEFT JOIN mesas m ON p.idmesa::varchar = m.id_mesa AND m.tenant_id = p.tenant_id AND m.filial_id = p.filial_id
              WHERE p.tenant_id = ? AND p.filial_id = ? 
-             AND p.status IN ('Pendente', 'Em Preparo', 'Pronto', 'Entregue', 'Saiu para Entrega')
-             AND p.status_pagamento != 'quitado'
+             AND (p.status IN ('Pendente', 'Em Preparo', 'Pronto', 'Entregue', 'Saiu para Entrega')
+                  OR COALESCE(TRIM(p.status), '') = '')
+             AND COALESCE(p.status_pagamento, '') != 'quitado'
              ORDER BY p.idmesa, p.created_at ASC",
             [$tenant['id'], $filial['id']]
         );
@@ -153,8 +162,9 @@ if ($tenant) {
              FROM pedido p 
              LEFT JOIN mesas m ON p.idmesa::varchar = m.id_mesa AND m.tenant_id = p.tenant_id AND (m.filial_id = p.filial_id OR m.filial_id IS NULL)
              WHERE p.tenant_id = ? AND (p.filial_id = ? OR p.filial_id IS NULL)
-             AND p.status IN ('Pendente', 'Em Preparo', 'Pronto', 'Entregue', 'Saiu para Entrega')
-             AND p.status_pagamento != 'quitado'
+             AND (p.status IN ('Pendente', 'Em Preparo', 'Pronto', 'Entregue', 'Saiu para Entrega')
+                  OR COALESCE(TRIM(p.status), '') = '')
+             AND COALESCE(p.status_pagamento, '') != 'quitado'
              ORDER BY p.idmesa, p.created_at ASC",
             [$tenant['id'], null]
         );
@@ -203,9 +213,10 @@ if ($tenant && $filial) {
             "SELECT COUNT(DISTINCT p.idmesa) as count 
              FROM pedido p 
              WHERE p.tenant_id = ? AND p.filial_id = ? 
-             AND p.status IN ('Pendente', 'Em Preparo', 'Pronto', 'Entregue', 'Saiu para Entrega')
+             AND (p.status IN ('Pendente', 'Em Preparo', 'Pronto', 'Entregue', 'Saiu para Entrega')
+                  OR COALESCE(TRIM(p.status), '') = '')
              AND p.delivery = false
-             AND p.status_pagamento != 'quitado'",
+             AND COALESCE(p.status_pagamento, '') != 'quitado'",
             [$tenant['id'], $filial['id']]
         )['count'] ?? 0,
         'delivery_pendentes' => $db->fetch(
@@ -1101,8 +1112,6 @@ if ($tenant && $filial) {
                     <?php endforeach; ?>
                 </div>
             </div>
-        </div>
-    </div>
 
     <!-- Reservas Section -->
     <div class="row mt-4">
@@ -1112,12 +1121,18 @@ if ($tenant && $filial) {
                     <div class="d-flex justify-content-between align-items-center">
                         <h5 class="mb-0">
                             <i class="fas fa-calendar-check me-2"></i>
-                            Reservas do Cardápio Online
+                            Reservas
                         </h5>
-                        <button class="btn btn-sm btn-light" onclick="atualizarReservas()">
-                            <i class="fas fa-sync-alt me-1"></i>
-                            Atualizar
-                        </button>
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-sm btn-warning fw-semibold" onclick="abrirNovaReserva()">
+                                <i class="fas fa-plus me-1"></i>
+                                Nova reserva
+                            </button>
+                            <button class="btn btn-sm btn-light" onclick="atualizarReservas()">
+                                <i class="fas fa-sync-alt me-1"></i>
+                                Atualizar
+                            </button>
+                        </div>
                     </div>
                 </div>
                 <div class="card-body">
@@ -1125,7 +1140,8 @@ if ($tenant && $filial) {
                         <?php if (empty($reservas)): ?>
                             <div class="text-center py-4">
                                 <i class="fas fa-calendar-times fa-3x text-muted mb-3"></i>
-                                <p class="text-muted">Nenhuma reserva pendente no momento.</p>
+                                <p class="text-muted mb-3">Nenhuma reserva pendente no momento.</p>
+                                <button class="btn btn-outline-primary" onclick="abrirNovaReserva()"><i class="fas fa-plus me-1"></i> Criar uma reserva</button>
                             </div>
                         <?php else: ?>
                             <div class="row">
@@ -1170,6 +1186,9 @@ if ($tenant && $filial) {
                                                         <i class="fas fa-<?php echo $statusIcon; ?> me-1"></i>
                                                         <?php echo $statusText; ?>
                                                     </span>
+                                                    <?php if (!empty($reserva['observacoes_internas']) && strpos($reserva['observacoes_internas'], 'manualmente') !== false): ?>
+                                                        <span class="badge bg-light text-dark border" title="Criada pela equipe no painel">Manual</span>
+                                                    <?php endif; ?>
                                                 </div>
                                                 
                                                 <div class="reserva-info">
@@ -1257,6 +1276,9 @@ if ($tenant && $filial) {
             </div>
         </div>
     </div>
+    </div><!-- /row -->
+        </div><!-- /main-content -->
+    </div><!-- /row do layout -->
 
     <!-- Modal Vincular Comanda -->
     <div class="modal fade" id="modalVincularComanda" tabindex="-1">
@@ -1804,7 +1826,7 @@ if ($tenant && $filial) {
         }
 
         function verPedido(pedidoId) {
-            window.location.href = `<?php echo $router->url('pedido'); ?>&pedido=${pedidoId}`;
+            window.location.href = `<?php echo $router->url('fechar_pedido'); ?>&pedido_id=${pedidoId}`;
         }
         
         function verPedidoDelivery(pedidoId) {
@@ -1851,6 +1873,18 @@ if ($tenant && $filial) {
                         `;
                     });
                     
+                    const telefoneCliente = pedido.telefone_cliente || pedido.cliente_telefone_global || '';
+                    const clienteGlobalId = pedido.usuario_global_id || '';
+                    const telefoneDigits = telefoneCliente.replace(/\D/g, '');
+                    const waLink = telefoneDigits ? `https://wa.me/${telefoneDigits.startsWith('55') ? telefoneDigits : '55' + telefoneDigits}` : '';
+                    const cadastroLink = clienteGlobalId ? `index.php?view=clientes&editar=${clienteGlobalId}` : '';
+                    const telefoneHtml = telefoneCliente
+                        ? (waLink
+                            ? `<a href="${waLink}" target="_blank" rel="noopener" class="text-success"><i class="fab fa-whatsapp me-1"></i>${telefoneCliente}</a>`
+                              + (cadastroLink ? ` — <a href="${cadastroLink}" target="_blank" rel="noopener">Ver cadastro</a>` : '')
+                            : telefoneCliente)
+                        : 'N/A';
+
                     const popupHtml = `
                         <div class="modal fade" id="modalPedidoDelivery" tabindex="-1">
                             <div class="modal-dialog modal-lg">
@@ -1863,6 +1897,7 @@ if ($tenant && $filial) {
                                         <div class="row mb-3">
                                             <div class="col-md-6">
                                                 <strong>Cliente:</strong> ${pedido.cliente || 'Cliente Delivery'}<br>
+                                                <strong>WhatsApp:</strong> ${telefoneHtml}<br>
                                                 <strong>Data:</strong> ${pedido.data}<br>
                                                 <strong>Hora:</strong> ${pedido.hora_pedido}
                                             </div>
@@ -3122,6 +3157,96 @@ if ($tenant && $filial) {
         function atualizarReservas() {
             location.reload();
         }
+
+        // Reserva criada pela equipe (telefone, balcão, WhatsApp...)
+        function abrirNovaReserva() {
+            const agora = new Date();
+            const dois = (n) => String(n).padStart(2, '0');
+            const hoje = agora.getFullYear() + '-' + dois(agora.getMonth() + 1) + '-' + dois(agora.getDate());
+            const prox = new Date(agora.getTime() + 30 * 60000);
+            prox.setMinutes(prox.getMinutes() < 30 ? 30 : 60, 0, 0);
+            const horaPadrao = dois(prox.getHours()) + ':' + dois(prox.getMinutes());
+            const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+            fetch('mvc/ajax/dashboard.php?action=get_mesas', { credentials: 'same-origin' })
+                .then((r) => r.json())
+                .catch(() => ({ success: false }))
+                .then((d) => {
+                    const mesas = (d && d.success && d.mesas) ? d.mesas : [];
+                    const opcoes = mesas.map((m) => '<option value="' + m.id + '">Mesa ' + esc(m.numero || m.id_mesa) + (m.capacidade ? ' (' + esc(m.capacidade) + ' lugares)' : '') + '</option>').join('');
+                    Swal.fire({
+                        title: 'Nova reserva',
+                        width: 560,
+                        showCancelButton: true,
+                        confirmButtonText: 'Criar reserva',
+                        cancelButtonText: 'Cancelar',
+                        confirmButtonColor: '#198754',
+                        focusConfirm: false,
+                        html: `
+                            <div class="text-start">
+                                <div class="mb-2"><label class="form-label mb-1">Nome do cliente *</label>
+                                    <input id="nrNome" class="form-control" maxlength="120" placeholder="Ex.: Maria Souza" autocomplete="off"></div>
+                                <div class="mb-2"><label class="form-label mb-1">Celular (com DDD) *</label>
+                                    <input id="nrCelular" class="form-control" inputmode="tel" maxlength="16" placeholder="(54) 99999-9999" autocomplete="off"></div>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-6"><label class="form-label mb-1">Data *</label>
+                                        <input id="nrData" type="date" class="form-control" min="${hoje}" value="${hoje}"></div>
+                                    <div class="col-6"><label class="form-label mb-1">Hora *</label>
+                                        <input id="nrHora" type="time" class="form-control" value="${horaPadrao}"></div>
+                                </div>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-5"><label class="form-label mb-1">Pessoas *</label>
+                                        <input id="nrPessoas" type="number" min="1" max="100" class="form-control" value="2"></div>
+                                    <div class="col-7"><label class="form-label mb-1">Mesa</label>
+                                        <select id="nrMesa" class="form-select"><option value="">Definir depois</option>${opcoes}</select></div>
+                                </div>
+                                <div class="mb-2"><label class="form-label mb-1">Observação</label>
+                                    <textarea id="nrObs" class="form-control" rows="2" maxlength="500" placeholder="Aniversário, cadeirinha, área externa..."></textarea></div>
+                                <div class="form-check"><input class="form-check-input" type="checkbox" id="nrConfirmada" checked>
+                                    <label class="form-check-label" for="nrConfirmada">Já deixar confirmada</label></div>
+                                <div class="form-check"><input class="form-check-input" type="checkbox" id="nrAvisar" checked>
+                                    <label class="form-check-label" for="nrAvisar">Avisar o cliente por WhatsApp</label></div>
+                            </div>`,
+                        didOpen: () => {
+                            const cel = document.getElementById('nrCelular');
+                            cel.addEventListener('input', () => {
+                                const n = cel.value.replace(/\D/g, '').slice(0, 11);
+                                cel.value = n.length > 6 ? '(' + n.slice(0, 2) + ') ' + n.slice(2, n.length > 10 ? 7 : 6) + '-' + n.slice(n.length > 10 ? 7 : 6)
+                                    : (n.length > 2 ? '(' + n.slice(0, 2) + ') ' + n.slice(2) : n);
+                            });
+                            document.getElementById('nrNome').focus();
+                        },
+                        preConfirm: () => {
+                            const v = (id) => (document.getElementById(id) || {}).value || '';
+                            const nome = v('nrNome').trim(), cel = v('nrCelular').replace(/\D/g, '');
+                            if (!nome) { Swal.showValidationMessage('Informe o nome do cliente'); return false; }
+                            if (cel.length < 10 || cel.length > 11) { Swal.showValidationMessage('Celular inválido: use DDD + número'); return false; }
+                            if (!v('nrData') || !v('nrHora')) { Swal.showValidationMessage('Informe a data e a hora'); return false; }
+                            if (new Date(v('nrData') + 'T' + v('nrHora')) < new Date(Date.now() - 5 * 60000)) { Swal.showValidationMessage('Esse horário já passou'); return false; }
+                            const pessoas = parseInt(v('nrPessoas'), 10);
+                            if (!(pessoas >= 1 && pessoas <= 100)) { Swal.showValidationMessage('Informe quantas pessoas (1 a 100)'); return false; }
+                            return fetch('mvc/ajax/reservas_online.php', {
+                                method: 'POST', credentials: 'same-origin',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    action: 'criar_manual', nome: nome, celular: cel, data_reserva: v('nrData'), hora_reserva: v('nrHora'),
+                                    num_convidados: pessoas, mesa_id: v('nrMesa'), instrucoes: v('nrObs').trim(),
+                                    confirmada: document.getElementById('nrConfirmada').checked, avisar_whatsapp: document.getElementById('nrAvisar').checked
+                                })
+                            }).then((r) => r.json()).then((res) => {
+                                if (!res.success) throw new Error(res.message || res.error || 'Não foi possível criar a reserva');
+                                return res;
+                            }).catch((e) => { Swal.showValidationMessage(e.message); return false; });
+                        },
+                        allowOutsideClick: () => !Swal.isLoading()
+                    }).then((r) => {
+                        if (!r.isConfirmed || !r.value) return;
+                        const w = r.value.whatsapp;
+                        const aviso = w === 'enviado' ? 'O cliente foi avisado por WhatsApp.' : (w === 'falhou' ? 'A reserva foi criada, mas não consegui avisar o cliente por WhatsApp.' : '');
+                        Swal.fire({ icon: w === 'falhou' ? 'warning' : 'success', title: 'Reserva criada!', text: aviso, confirmButtonText: 'OK' }).then(() => location.reload());
+                    });
+                });
+        }
         
         function confirmarReserva(reservaId) {
             Swal.fire({
@@ -3444,6 +3569,45 @@ if ($tenant && $filial) {
                     .catch(error => {
                         console.error('Error:', error);
                         Swal.fire('Erro!', 'Erro ao desvincular comanda', 'error');
+                    });
+                }
+            });
+        }
+
+        function excluirComanda(mesaId) {
+            Swal.fire({
+                title: 'Excluir Comanda?',
+                html: `Deseja realmente excluir a comanda <strong>${mesaId}</strong>?<br><small class="text-muted">Isso remove o número de comanda do sistema. Só é possível se ela nunca teve pedidos.</small>`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                cancelButtonColor: '#3085d6',
+                confirmButtonText: 'Sim, excluir!',
+                cancelButtonText: 'Cancelar'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    const formData = new FormData();
+                    formData.append('action', 'excluir_comanda');
+                    formData.append('mesa_id', mesaId);
+
+                    fetch('mvc/ajax/mesa_multiplos_pedidos.php', {
+                        method: 'POST',
+                        body: formData
+                    })
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            Swal.fire('Excluída!', data.message, 'success').then(() => {
+                                bootstrap.Modal.getInstance(document.getElementById('modalMesa')).hide();
+                                setTimeout(() => location.reload(), 500);
+                            });
+                        } else {
+                            Swal.fire('Erro!', data.message || 'Falha ao excluir comanda', 'error');
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error:', error);
+                        Swal.fire('Erro!', 'Erro ao excluir comanda', 'error');
                     });
                 }
             });

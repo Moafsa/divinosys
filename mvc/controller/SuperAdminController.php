@@ -852,7 +852,7 @@ class SuperAdminController {
             'asaas_customer_id' => $tenant['asaas_customer_id'],
             'valor' => $data['valor'],
             'data_vencimento' => $data['data_vencimento'] ?? date('Y-m-d', strtotime('+7 days')),
-            'descricao' => $data['descricao'] ?? 'Assinatura Divino Lanches',
+            'descricao' => $data['descricao'] ?? 'Assinatura Divino Delivery',
             'payment_id' => $data['payment_id'] ?? null
         ];
         

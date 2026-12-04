@@ -35,6 +35,8 @@ session_regenerate_id(true);
     <script>
         // Clear AI chat localStorage on logout
         localStorage.removeItem('ai_chat_history');
+        // Apaga as telas guardadas para uso sem internet (computador compartilhado)
+        if (navigator.serviceWorker && navigator.serviceWorker.controller) { navigator.serviceWorker.controller.postMessage('limpar'); }
         console.log('🗑️ AI chat history cleared on logout');
         
         // Redirect to login

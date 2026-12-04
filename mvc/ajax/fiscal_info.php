@@ -38,6 +38,11 @@ if (!headers_sent()) {
     header('Content-Type: application/json; charset=utf-8');
 }
 
+// Carregar autoloader do Composer (NFePHP e outras libs)
+if (file_exists(__DIR__ . '/../../vendor/autoload.php')) {
+    require_once __DIR__ . '/../../vendor/autoload.php';
+}
+
 // Carregar arquivos (mesmo padrão do configuracoes.php)
 require_once __DIR__ . '/../../system/Config.php';
 require_once __DIR__ . '/../../system/Database.php';
@@ -131,10 +136,46 @@ try {
             $controller->testarStatusSefaz();
             break;
             
+        case 'get_itens_pedido':
+            $controller->getItensPedido();
+            break;
+
         case 'emitir_nfce':
             $controller->emitirNfce();
             break;
-            
+
+        case 'listar_notas':
+            $controller->listarNotas();
+            break;
+
+        case 'get_notas_pedido':
+            $controller->getNotasPedido();
+            break;
+
+        case 'download_xml':
+            $controller->downloadXml();
+            break;
+
+        case 'cancelar_nfce':
+            $controller->cancelarNfce();
+            break;
+
+        case 'imprimir_nfce':
+            $controller->imprimirNfce();
+            break;
+
+        case 'download_xmls_zip':
+            $controller->downloadXmlsZip();
+            break;
+
+        case 'export_csv':
+            $controller->exportCsv();
+            break;
+
+        case 'enviar_relatorio_contador':
+            $controller->enviarRelatorioContador();
+            break;
+
         default:
             ob_clean();
             http_response_code(400);
