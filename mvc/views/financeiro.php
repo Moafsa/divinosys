@@ -61,6 +61,8 @@ $tipoFiltro = $_GET['tipo'] ?? 'todos';
 $categoriaId = $_GET['categoria_id'] ?? '';
 $contaId = $_GET['conta_id'] ?? '';
 $statusFiltro = $_GET['status'] ?? 'todos';
+// busca pelo número do pedido (na lista de Pedidos Quitados); procura em qualquer data, ignorando o período
+$buscaPedido = preg_replace('/\D/', '', (string)($_GET['busca_pedido'] ?? ''));
 
 // Buscar dados financeiros
 $lancamentos = [];
@@ -134,13 +136,25 @@ if ($tenant && $filial) {
          LEFT JOIN tenants t ON p.tenant_id = t.id
          LEFT JOIN filiais f ON p.filial_id = f.id
          WHERE p.tenant_id = ? AND p.filial_id = ?
-         AND p.data BETWEEN ? AND ?
+         " . ($buscaPedido !== '' ? "AND p.idpedido = ?" : "AND p.data BETWEEN ? AND ?") . "
          AND p.status_pagamento = 'quitado'
          GROUP BY p.idpedido, m.nome, u.login, t.nome, f.nome
          ORDER BY p.data DESC, p.hora_pedido DESC",
-        [$tenant['id'], $filial['id'], $dataInicio, $dataFim]
+        $buscaPedido !== '' ? [$tenant['id'], $filial['id'], (int)$buscaPedido] : [$tenant['id'], $filial['id'], $dataInicio, $dataFim]
     );
     
+    // A lista de pedidos quitados é paginada: cada pedido vira um bloco de HTML, e um período de meses (milhares de pedidos)
+    // passava de 100 MB e derrubava a página. Os totais continuam calculados sobre TODOS os pedidos do período.
+    $totalPedidosPeriodo = count($pedidosFinanceiros);
+    $pedidosPorPagina = 100;
+    $totalPaginasPedidos = max(1, (int)ceil($totalPedidosPeriodo / $pedidosPorPagina));
+    $paginaPedidos = min($totalPaginasPedidos, max(1, (int)($_GET['pag_pedidos'] ?? 1)));
+    $inicioPedidos = ($paginaPedidos - 1) * $pedidosPorPagina;
+    if ($totalPedidosPeriodo > $pedidosPorPagina) {
+        // mantém as posições originais (usadas nos ids do acordeão)
+        $pedidosFinanceiros = array_slice($pedidosFinanceiros, $inicioPedidos, $pedidosPorPagina, true);
+    }
+
     // Calcular resumo financeiro incluindo pedidos quitados
     try {
         $resumoFinanceiro = $db->fetch(
@@ -190,6 +204,50 @@ if ($tenant && $filial) {
     $resumoFinanceiro['total_lancamentos'] += $receitasPedidos['total_pedidos_quitados'];
 }
 
+// Resumo do topo da tela (mesmas definições da tela Relatórios):
+//  faturado = vendas quitadas (já descontado o desconto) | caixa = dinheiro que realmente entrou | fiado = ainda a receber
+$resumoTopo = ['faturado' => 0.0, 'entrou' => 0.0, 'despesas' => 0.0, 'resultado' => 0.0, 'fiado' => 0.0, 'fiado_clientes' => 0];
+try {
+    $tid = (int)$tenant['id'];
+    $fid = (int)$filial['id'];
+    $ts = $dataInicio . ' 00:00:00';
+    $te = $dataFim . ' 23:59:59';
+    $resumoTopo['faturado'] = (float)($db->fetch(
+        "SELECT COALESCE(SUM(COALESCE((SELECT SUM(pp.valor_pago) FROM pagamentos_pedido pp
+                                        WHERE pp.pedido_id = p.idpedido AND pp.tenant_id = p.tenant_id AND pp.filial_id = p.filial_id
+                                          AND UPPER(pp.forma_pagamento) <> 'DESCONTO'), p.valor_total)), 0) AS v
+           FROM pedido p WHERE p.tenant_id = ? AND p.filial_id = ? AND p.data BETWEEN ? AND ? AND p.status_pagamento = 'quitado'",
+        [$tid, $fid, $dataInicio, $dataFim]
+    )['v'] ?? 0);
+    $entPed = (float)($db->fetch(
+        "SELECT COALESCE(SUM(valor_pago), 0) AS v FROM pagamentos_pedido
+          WHERE tenant_id = ? AND filial_id = ? AND created_at BETWEEN ? AND ? AND UPPER(forma_pagamento) NOT IN ('FIADO', 'DESCONTO')",
+        [$tid, $fid, $ts, $te]
+    )['v'] ?? 0);
+    $entFiado = (float)($db->fetch(
+        "SELECT COALESCE(SUM(valor_pago), 0) AS v FROM pagamentos_fiado
+          WHERE tenant_id = ? AND filial_id = ? AND COALESCE(data_pagamento, created_at) BETWEEN ? AND ?",
+        [$tid, $fid, $ts, $te]
+    )['v'] ?? 0);
+    $lanc = $db->fetch(
+        "SELECT COALESCE(SUM(valor) FILTER (WHERE tipo_lancamento = 'receita'), 0) AS rec, COALESCE(SUM(valor) FILTER (WHERE tipo_lancamento = 'despesa'), 0) AS des
+           FROM lancamentos_financeiros WHERE tenant_id = ? AND filial_id = ? AND created_at BETWEEN ? AND ?",
+        [$tid, $fid, $ts, $te]
+    );
+    $resumoTopo['entrou'] = $entPed + $entFiado + (float)($lanc['rec'] ?? 0);
+    $resumoTopo['despesas'] = (float)($lanc['des'] ?? 0);
+    $resumoTopo['resultado'] = $resumoTopo['entrou'] - $resumoTopo['despesas'];
+    $fi = $db->fetch(
+        "SELECT COALESCE(SUM(valor_total - COALESCE(valor_pago, 0)), 0) AS v, COUNT(DISTINCT cliente_id) AS c FROM vendas_fiadas
+          WHERE tenant_id = ? AND status <> 'pago' AND (valor_total - COALESCE(valor_pago, 0)) > 0.01",
+        [$tid]
+    );
+    $resumoTopo['fiado'] = (float)($fi['v'] ?? 0);
+    $resumoTopo['fiado_clientes'] = (int)($fi['c'] ?? 0);
+} catch (\Throwable $e) {
+    error_log('Financeiro: resumo do topo - ' . $e->getMessage());
+}
+
 // Buscar categorias e contas para filtros
 $categorias = $db->fetchAll(
     "SELECT * FROM categorias_financeiras WHERE tenant_id = ? AND filial_id = ? AND ativo = true ORDER BY nome",
@@ -206,7 +264,7 @@ $contas = $db->fetchAll(
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Financeiro - Divino Lanches</title>
+    <title>Financeiro - Divino Delivery</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet">
@@ -339,6 +397,109 @@ $contas = $db->fetchAll(
             }
         }
         
+
+        /* ===== Celular ===== */
+        @media (max-width: 768px) {
+            .main-content { overflow-x: hidden; }
+            .main-content > .p-4 { padding: 4.2rem .9rem 1.5rem !important; } /* espaço para o botão do menu */
+
+            /* cabeçalho: título em cima, ações em grade de 2 colunas */
+            .fin-head { flex-direction: column; align-items: stretch !important; gap: .9rem; }
+            .fin-head h2 { font-size: 1.45rem; }
+            .fin-acoes { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; width: 100%; }
+            .fin-acoes > .btn, .fin-acoes > .btn-group > .btn { width: 100%; margin: 0 !important; white-space: normal; padding: .55rem .4rem; font-size: .9rem; }
+            .fin-acoes > .btn-group { display: block; margin: 0 !important; }
+            .fin-acoes > .btn-group .dropdown-menu { width: 100%; }
+
+            /* cartões do resumo: uma lista compacta (nome à esquerda, valor à direita) */
+            .row.g-3.mb-4 > [class*="col"] { flex: 0 0 100%; max-width: 100%; }
+            .row.g-3.mb-4 .card-body { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "t n" "s n"; align-items: center; text-align: left !important; column-gap: .8rem; padding: .75rem 1rem; }
+            .row.g-3.mb-4 .card-body > i { display: none; }
+            .row.g-3.mb-4 .card-body > .card-title { grid-area: t; margin: 0; font-size: .85rem; }
+            .row.g-3.mb-4 .card-body > small { grid-area: s; font-size: .72rem; line-height: 1.25; }
+            .row.g-3.mb-4 .card-body > h3 { grid-area: n; font-size: 1.25rem; white-space: nowrap; margin: 0; }
+
+            /* filtros e pesquisa: campos curtos lado a lado, em vez de uma coluna enorme */
+            .filter-section { padding: .9rem; }
+            .filter-section .row > [class*="col-md-"], .card.mb-4 .row.g-3 > .col-md-3 { flex: 0 0 50%; max-width: 50%; }
+            .filter-section .row > .col-md-12, .filter-section .row > .col-12 { flex: 0 0 100%; max-width: 100%; }
+            .filter-section .form-control, .filter-section .form-select { padding: .45rem .5rem; font-size: .9rem; }
+            .card.mb-4 > .card-header h5 { font-size: 1rem; }
+
+            /* abas: uma linha que rola de lado */
+            #financeiroTabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+            #financeiroTabs::-webkit-scrollbar { display: none; }
+            #financeiroTabs .nav-link { white-space: nowrap; padding: .6rem .8rem; font-size: .9rem; }
+
+            /* cabeçalhos dos cartões das abas */
+            .tab-pane > .card > .card-header { flex-wrap: wrap; gap: .6rem; align-items: flex-start !important; }
+            .tab-pane > .card > .card-header > div:first-child { flex: 1 1 100%; }
+            .tab-pane > .card > .card-header form { width: 100%; margin: 0 !important; }
+            .tab-pane > .card > .card-header form .form-control { flex: 1 1 auto; width: auto !important; }
+            .tab-pane > .card > .card-header .input-group { width: 100% !important; }
+            .tab-pane > .card > .card-header h5 { font-size: 1.05rem; }
+            .tab-pane > .card > .card-header small { display: block; }
+            .tab-pane > .card > .card-body { padding: .75rem !important; }
+
+            /* tabelas viram cartões (lançamentos e pedidos fiado) */
+            .financial-table thead, #tabelaPedidosFiado thead { display: none; }
+            .financial-table, .financial-table tbody, .financial-table tr, .financial-table td,
+            #tabelaPedidosFiado, #tabelaPedidosFiado tbody, #tabelaPedidosFiado tr, #tabelaPedidosFiado td { display: block; width: 100%; }
+            .financial-table tr, #tabelaPedidosFiado tr { border: 1px solid var(--ds-line, #ece5dc); border-radius: 12px; margin: 0 0 .7rem; padding: .35rem 0; background: var(--ds-surface, #fff); }
+            .financial-table td, #tabelaPedidosFiado td { border: 0 !important; display: flex; justify-content: space-between; align-items: center; gap: .6rem; text-align: right; padding: .14rem .85rem; font-size: .9rem; }
+            .financial-table td:nth-child(8) .btn, #tabelaPedidosFiado td:nth-child(8) .btn { padding: .25rem .55rem; }
+            #tabelaPedidosFiado td:nth-child(8) { gap: .4rem; }
+            .financial-table td::before, #tabelaPedidosFiado td::before { color: var(--ds-muted, #7a6f66); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; flex: 0 0 auto; text-align: left; }
+            .financial-table td:nth-child(1)::before { content: 'Data'; }
+            .financial-table td:nth-child(2)::before { content: 'Tipo'; }
+            .financial-table td:nth-child(3)::before { content: none; }
+            .financial-table td:nth-child(3) { text-align: left; justify-content: flex-start; }
+            .financial-table td:nth-child(4)::before { content: 'Categoria'; }
+            .financial-table td:nth-child(5)::before { content: 'Conta'; }
+            .financial-table td:nth-child(6)::before { content: 'Valor'; }
+            .financial-table td:nth-child(7)::before { content: 'Status'; }
+            .financial-table td:nth-child(8) { justify-content: flex-end; padding-top: .5rem; }
+            .financial-table td:nth-child(8)::before { content: none; }
+            #tabelaPedidosFiado td:nth-child(1)::before { content: 'Pedido'; }
+            #tabelaPedidosFiado td:nth-child(2)::before { content: 'Data/Hora'; }
+            #tabelaPedidosFiado td:nth-child(3)::before { content: 'Cliente'; }
+            #tabelaPedidosFiado td:nth-child(4)::before { content: 'Telefone'; }
+            #tabelaPedidosFiado td:nth-child(5)::before { content: 'Origem'; }
+            #tabelaPedidosFiado td:nth-child(6)::before { content: 'Valor'; }
+            #tabelaPedidosFiado td:nth-child(7)::before { content: 'Situação'; }
+            #tabelaPedidosFiado td:nth-child(8) { justify-content: flex-end; padding-top: .5rem; flex-wrap: wrap; }
+            #tabelaPedidosFiado td:nth-child(8)::before { content: none; }
+            #tabelaPedidosFiado td[colspan] { display: block; text-align: center; }
+            #tabelaPedidosFiado td[colspan]::before { content: none; }
+
+            /* fiado: a célula do valor tem 3 linhas, empilha à direita */
+            #tabelaPedidosFiado td:nth-child(6) { display: block; text-align: right; }
+            #tabelaPedidosFiado td:nth-child(6)::before { display: block; text-align: left; margin-bottom: .15rem; }
+            #tabelaPedidosFiado td:nth-child(6) > * { display: block; margin-left: 0 !important; }
+
+            /* pedidos quitados (acordeão) */
+            #pedidosAccordion .accordion-body .row { margin: 0; }
+            #pedidosAccordion .accordion-body [class*="col-"] { padding: 0; }
+            #pedidosAccordion .table td, #pedidosAccordion .table th { word-break: break-word; padding: .4rem .3rem; }
+            #nfce-financeiro .row > [class*="col"] { margin-bottom: .5rem; }
+            #nfce-financeiro .row .card { margin-bottom: 0; }
+            #pedidosAccordion .accordion-button { padding: .75rem .8rem; }
+            #pedidosAccordion .accordion-button > div { margin-right: .4rem !important; flex-wrap: wrap; gap: .3rem; }
+            #pedidosAccordion .accordion-body { padding: .8rem; }
+            #pedidosAccordion .accordion-body .col-md-6 { margin-bottom: .6rem; }
+            #pedidosAccordion table { font-size: .85rem; }
+            #pedidos nav .pagination { flex-wrap: wrap; justify-content: center; }
+            #pedidos nav { justify-content: center !important; text-align: center; }
+
+            /* NFC-e: os cartões de resumo mantinham o fundo roxo cheio e o texto sumia */
+            #nfce-financeiro .card.bg-opacity-10.bg-primary { background: rgba(var(--ds-brand-rgb, 111, 66, 193), .08) !important; }
+            #nfce-financeiro .card.bg-opacity-10.bg-success { background: rgba(25, 135, 84, .10) !important; }
+            #nfce-financeiro .card.bg-opacity-10.bg-danger { background: rgba(220, 53, 69, .10) !important; }
+            #nfce-financeiro .table-responsive { font-size: .8rem; }
+        }
+        /* o cartão "Total notas" também ficava ilegível no computador */
+        #nfce-financeiro .card.bg-opacity-10.bg-primary { background: rgba(var(--ds-brand-rgb, 111, 66, 193), .08) !important; }
+
         @media (max-width: 576px) {
             .p-4 {
                 padding: 1rem !important;
@@ -360,7 +521,7 @@ $contas = $db->fetchAll(
             <div class="main-content" id="mainContent">
                 <div class="p-4">
                 <!-- Header -->
-            <div class="d-flex justify-content-between align-items-center mb-4">
+            <div class="d-flex justify-content-between align-items-center mb-4 fin-head">
                 <div>
                     <h2 class="mb-1">
                         <i class="fas fa-chart-line text-primary me-2"></i>
@@ -368,7 +529,7 @@ $contas = $db->fetchAll(
                             </h2>
                     <p class="text-muted mb-0">Gestão completa de receitas, despesas e relatórios</p>
                         </div>
-                <div>
+                <div class="fin-acoes">
                     <a href="<?php echo $router->url('novo_lancamento'); ?>" class="btn btn-primary me-2">
                         <i class="fas fa-plus me-1"></i>
                         Novo Lançamento
@@ -377,9 +538,9 @@ $contas = $db->fetchAll(
                         <i class="fas fa-money-bill-wave me-1"></i>
                         Pagar Funcionário
                     </button>
-                    <a href="<?php echo $router->url('gerar_relatorios'); ?>" class="btn btn-outline-primary me-2">
+                    <a href="<?php echo $router->url('relatorios'); ?>" class="btn btn-outline-primary me-2">
                         <i class="fas fa-chart-bar me-1"></i>
-                        Gerar Relatório
+                        Relatórios
                     </a>
                     <div class="btn-group" role="group">
                         <button class="btn btn-outline-info dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
@@ -388,16 +549,16 @@ $contas = $db->fetchAll(
                         </button>
                         <ul class="dropdown-menu">
                             <li><a class="dropdown-item" href="#" onclick="exportarDados('financial')">
-                                <i class="fas fa-list me-2"></i>Lançamentos
+                                <i class="fas fa-list me-2"></i>Lançamentos (período filtrado)
                             </a></li>
                             <li><a class="dropdown-item" href="#" onclick="exportarDados('orders')">
-                                <i class="fas fa-shopping-cart me-2"></i>Todos os Pedidos
+                                <i class="fas fa-shopping-cart me-2"></i>Todos os Pedidos (período)
                             </a></li>
                             <li><a class="dropdown-item" href="#" onclick="exportarDados('paid_orders')">
-                                <i class="fas fa-check-circle me-2"></i>Pedidos Quitados
+                                <i class="fas fa-check-circle me-2"></i>Pedidos Quitados (período)
                             </a></li>
                             <li><a class="dropdown-item" href="#" onclick="exportarDados('credit_orders')">
-                                <i class="fas fa-credit-card me-2"></i>Pedidos Fiados
+                                <i class="fas fa-credit-card me-2"></i>Fiado em aberto (hoje)
                             </a></li>
                         </ul>
                     </div>
@@ -501,57 +662,53 @@ $contas = $db->fetchAll(
                 </form>
             </div>
 
-            <!-- Resumo Financeiro -->
-            <div class="row mb-4">
-                <div class="col-md-3">
-                    <div class="card summary-card">
-                        <div class="card-body text-center">
-                            <i class="fas fa-chart-line fa-2x mb-2"></i>
-                            <h5 class="card-title">Total Receitas</h5>
-                            <h3 class="mb-0">R$ <?= number_format($resumoFinanceiro['total_receitas'] ?? 0, 2, ',', '.') ?></h3>
-                        </div>
-                    </div>
+            <!-- Resumo Financeiro: cada número tem uma definição só (as mesmas da tela Relatórios) -->
+            <div class="row g-3 mb-4">
+                <div class="col-6 col-lg">
+                    <div class="card h-100"><div class="card-body text-center">
+                        <i class="fas fa-receipt fa-2x mb-2 text-primary"></i>
+                        <h5 class="card-title">Faturado no período</h5>
+                        <h3 class="mb-0">R$ <?= number_format($resumoTopo['faturado'], 2, ',', '.') ?></h3>
+                        <small class="text-muted">Vendas quitadas, com descontos abatidos</small>
+                    </div></div>
                 </div>
-                <div class="col-md-3">
-                    <div class="card despesa-card">
-                        <div class="card-body text-center">
-                            <i class="fas fa-chart-line fa-2x mb-2"></i>
-                            <h5 class="card-title">Total Despesas</h5>
-                            <h3 class="mb-0">R$ <?= number_format($resumoFinanceiro['total_despesas'] ?? 0, 2, ',', '.') ?></h3>
-                        </div>
-                            </div>
-                        </div>
-                <div class="col-md-3 mb-3">
-                    <div class="card" style="background: linear-gradient(135deg, #ffc107, #fd7e14); color: white;">
-                        <div class="card-body text-center">
-                            <i class="fas fa-credit-card fa-2x mb-2"></i>
-                            <h5 class="card-title">Recebíveis Fiado</h5>
-                            <h3 class="mb-0" id="totalFiado">R$ 0,00</h3>
-                            <small>Valores a receber</small>
-                        </div>
-                    </div>
+                <div class="col-6 col-lg">
+                    <div class="card h-100"><div class="card-body text-center">
+                        <i class="fas fa-hand-holding-dollar fa-2x mb-2 text-success"></i>
+                        <h5 class="card-title">Entrou no caixa</h5>
+                        <h3 class="mb-0 valor-positivo">R$ <?= number_format($resumoTopo['entrou'], 2, ',', '.') ?></h3>
+                        <small class="text-muted">Dinheiro, cartão, PIX e fiado recebido</small>
+                    </div></div>
                 </div>
-                <div class="col-md-3">
-                    <div class="card saldo-card">
-                        <div class="card-body text-center">
-                            <i class="fas fa-balance-scale fa-2x mb-2"></i>
-                            <h5 class="card-title">Saldo Líquido</h5>
-                            <h3 class="mb-0 <?= ($resumoFinanceiro['saldo_liquido'] ?? 0) >= 0 ? 'valor-positivo' : 'valor-negativo' ?>">
-                                R$ <?= number_format($resumoFinanceiro['saldo_liquido'] ?? 0, 2, ',', '.') ?>
-                            </h3>
-                        </div>
-                            </div>
-                        </div>
-                <div class="col-md-3">
-                    <div class="card financial-card">
-                        <div class="card-body text-center">
-                            <i class="fas fa-list fa-2x mb-2 text-primary"></i>
-                            <h5 class="card-title">Total Lançamentos</h5>
-                            <h3 class="mb-0"><?= $resumoFinanceiro['total_lancamentos'] ?? 0 ?></h3>
-                            </div>
-                        </div>
-                    </div>
+                <div class="col-6 col-lg">
+                    <div class="card h-100"><div class="card-body text-center">
+                        <i class="fas fa-arrow-trend-down fa-2x mb-2 text-danger"></i>
+                        <h5 class="card-title">Despesas</h5>
+                        <h3 class="mb-0 valor-negativo">R$ <?= number_format($resumoTopo['despesas'], 2, ',', '.') ?></h3>
+                        <small class="text-muted"><?= (int)($resumoFinanceiro['total_lancamentos'] ?? 0) > 0 ? 'Lançamentos do período' : 'Sem lançamentos' ?></small>
+                    </div></div>
                 </div>
+                <div class="col-6 col-lg">
+                    <div class="card h-100"><div class="card-body text-center">
+                        <i class="fas fa-scale-balanced fa-2x mb-2"></i>
+                        <h5 class="card-title">Resultado do caixa</h5>
+                        <h3 class="mb-0 <?= $resumoTopo['resultado'] >= 0 ? 'valor-positivo' : 'valor-negativo' ?>">R$ <?= number_format($resumoTopo['resultado'], 2, ',', '.') ?></h3>
+                        <small class="text-muted">Entrou − despesas</small>
+                    </div></div>
+                </div>
+                <div class="col-12 col-lg">
+                    <div class="card h-100"><div class="card-body text-center">
+                        <i class="fas fa-credit-card fa-2x mb-2 text-warning"></i>
+                        <h5 class="card-title">Fiado a receber</h5>
+                        <h3 class="mb-0" id="totalFiadoResumo">R$ <?= number_format($resumoTopo['fiado'], 2, ',', '.') ?></h3>
+                        <small class="text-muted"><?= (int)$resumoTopo['fiado_clientes'] ?> clientes · total geral, não só o período</small>
+                        <span id="totalFiado" class="d-none"></span>
+                    </div></div>
+                </div>
+            </div>
+            <div class="text-end mb-3" style="margin-top:-.5rem">
+                <a class="small" href="index.php?view=relatorios&aba=caixa&data_inicio=<?= htmlspecialchars($dataInicio) ?>&data_fim=<?= htmlspecialchars($dataFim) ?>"><i class="fas fa-chart-line me-1"></i>Ver análise completa do período em Relatórios</a>
+            </div>
 
             <!-- Tabs -->
             <ul class="nav nav-tabs" id="financeiroTabs" role="tablist">
@@ -574,9 +731,9 @@ $contas = $db->fetchAll(
                     </button>
                 </li>
                 <li class="nav-item" role="presentation">
-                    <button class="nav-link" id="relatorios-tab" data-bs-toggle="tab" data-bs-target="#relatorios" type="button" role="tab">
-                        <i class="fas fa-chart-bar me-1"></i>
-                        Relatórios
+                    <button class="nav-link" id="nfce-tab" data-bs-toggle="tab" data-bs-target="#nfce-financeiro" type="button" role="tab" onclick="carregarNotasFiscaisFinanceiro()">
+                        <i class="fas fa-receipt me-1"></i>
+                        NFC-e
                     </button>
                 </li>
             </ul>
@@ -630,8 +787,8 @@ $contas = $db->fetchAll(
                                                     <td>
                                                         <div>
                                                             <strong><?= htmlspecialchars($lancamento['descricao']) ?></strong>
-                                                            <?php if ($lancamento['pedido_cliente']): ?>
-                                                                <br><small class="text-muted">Pedido: #<?= $lancamento['idpedido'] ?> - <?= htmlspecialchars($lancamento['pedido_cliente']) ?></small>
+                                                            <?php if (!empty($lancamento['pedido_id'])): ?>
+                                                                <br><small class="text-muted">Pedido: #<?= (int)$lancamento['pedido_id'] ?></small>
                                                             <?php endif; ?>
                                                         </div>
                                                     </td>
@@ -694,15 +851,29 @@ $contas = $db->fetchAll(
                                     Pedidos Quitados
                                 </h5>
                                 <small class="text-muted">Mostra apenas pedidos quitados com pagamentos reais (sem fiado)</small>
+                                <?php if ($buscaPedido !== ''): ?><br><small class="text-primary"><i class="fas fa-search"></i> Buscando o pedido #<?= htmlspecialchars($buscaPedido) ?> (em qualquer data; os totais acima continuam do período filtrado)</small><?php endif; ?>
                             </div>
-                            <span class="badge bg-success"><?= count($pedidosFinanceiros) ?> pedidos</span>
+                            <form method="get" class="d-flex gap-2 align-items-center ms-auto me-3">
+                                <?php foreach ($_GET as $chave => $valor): if (in_array($chave, ['busca_pedido', 'pag_pedidos'], true) || is_array($valor)) continue; ?>
+                                    <input type="hidden" name="<?= htmlspecialchars($chave) ?>" value="<?= htmlspecialchars($valor) ?>">
+                                <?php endforeach; ?>
+                                <?php if (empty($_GET['view'])): ?><input type="hidden" name="view" value="financeiro"><?php endif; ?>
+                                <input type="hidden" name="pag_pedidos" value="1">
+                                <input type="text" inputmode="numeric" name="busca_pedido" value="<?= htmlspecialchars($buscaPedido) ?>" class="form-control form-control-sm" placeholder="Nº do pedido" style="width:140px">
+                                <button type="submit" class="btn btn-sm btn-primary"><i class="fas fa-search"></i></button>
+                                <?php if ($buscaPedido !== ''): ?>
+                                    <?php $qsLimpa = $_GET; unset($qsLimpa['busca_pedido'], $qsLimpa['pag_pedidos']); ?>
+                                    <a class="btn btn-sm btn-outline-secondary" href="?<?= htmlspecialchars(http_build_query($qsLimpa)) ?>#pedidos" title="Limpar busca"><i class="fas fa-times"></i></a>
+                                <?php endif; ?>
+                            </form>
+                            <span class="badge bg-success"><?= number_format($totalPedidosPeriodo ?? count($pedidosFinanceiros), 0, ',', '.') ?> pedidos<?= (($totalPaginasPedidos ?? 1) > 1) ? ' · página ' . $paginaPedidos . ' de ' . $totalPaginasPedidos : '' ?></span>
                         </div>
                         <div class="card-body p-0">
                             <?php if (empty($pedidosFinanceiros)): ?>
                                 <div class="text-center py-5">
                                     <i class="fas fa-shopping-cart fa-3x text-muted mb-3"></i>
                                     <h5 class="text-muted">Nenhum pedido quitado encontrado</h5>
-                                    <p class="text-muted">Os pedidos quitados aparecerão aqui automaticamente.</p>
+                                    <p class="text-muted"><?= $buscaPedido !== '' ? 'O pedido #' . htmlspecialchars($buscaPedido) . ' não existe ou não está quitado.' : 'Os pedidos quitados aparecerão aqui automaticamente.' ?></p>
                                 </div>
                             <?php else: ?>
                                 <div class="accordion" id="pedidosAccordion">
@@ -783,7 +954,7 @@ $contas = $db->fetchAll(
                                                                 </tr>
                                                                 <tr>
                                                                     <td><strong>Formas de Pagamento:</strong></td>
-                                                                    <td><?= htmlspecialchars($pedido['formas_pagamento']) ?></td>
+                                                                    <td><?= htmlspecialchars($pedido['formas_pagamento'] ?? '') ?></td>
                                                                 </tr>
                                                                 <?php if (!empty($pedido['usuario_nome'])): ?>
                                                                 <tr>
@@ -842,6 +1013,34 @@ $contas = $db->fetchAll(
                     </div>
                                     <?php endforeach; ?>
                     </div>
+                    <?php if (($totalPaginasPedidos ?? 1) > 1):
+                        $qsBase = $_GET; unset($qsBase['pag_pedidos']);
+                        $linkPag = function ($n) use ($qsBase) { return '?' . htmlspecialchars(http_build_query($qsBase + ['pag_pedidos' => $n])) . '#pedidos'; };
+                        $de = $inicioPedidos + 1; $ate = min($totalPedidosPeriodo, $inicioPedidos + $pedidosPorPagina);
+                        $janelaIni = max(1, $paginaPedidos - 2); $janelaFim = min($totalPaginasPedidos, $paginaPedidos + 2);
+                    ?>
+                        <nav class="d-flex flex-wrap justify-content-between align-items-center gap-2 p-3 border-top" aria-label="Paginação dos pedidos quitados">
+                            <small class="text-muted">Pedidos <?= number_format($de, 0, ',', '.') ?> a <?= number_format($ate, 0, ',', '.') ?> de <?= number_format($totalPedidosPeriodo, 0, ',', '.') ?></small>
+                            <ul class="pagination pagination-sm mb-0">
+                                <li class="page-item <?= $paginaPedidos <= 1 ? 'disabled' : '' ?>"><a class="page-link" href="<?= $linkPag(1) ?>">«</a></li>
+                                <li class="page-item <?= $paginaPedidos <= 1 ? 'disabled' : '' ?>"><a class="page-link" href="<?= $linkPag(max(1, $paginaPedidos - 1)) ?>">‹</a></li>
+                                <?php for ($n = $janelaIni; $n <= $janelaFim; $n++): ?>
+                                    <li class="page-item <?= $n === $paginaPedidos ? 'active' : '' ?>"><a class="page-link" href="<?= $linkPag($n) ?>"><?= $n ?></a></li>
+                                <?php endfor; ?>
+                                <li class="page-item <?= $paginaPedidos >= $totalPaginasPedidos ? 'disabled' : '' ?>"><a class="page-link" href="<?= $linkPag(min($totalPaginasPedidos, $paginaPedidos + 1)) ?>">›</a></li>
+                                <li class="page-item <?= $paginaPedidos >= $totalPaginasPedidos ? 'disabled' : '' ?>"><a class="page-link" href="<?= $linkPag($totalPaginasPedidos) ?>">»</a></li>
+                            </ul>
+                        </nav>
+                    <?php endif; ?>
+                    <?php if (isset($_GET['pag_pedidos']) || $buscaPedido !== ''): ?>
+                        <script>
+                            // voltou de uma página da lista: abre direto a aba "Pedidos Quitados"
+                            window.addEventListener('load', function () {
+                                var aba = document.getElementById('pedidos-tab');
+                                if (aba && window.bootstrap) { bootstrap.Tab.getOrCreateInstance(aba).show(); document.getElementById('pedidos').scrollIntoView(); }
+                            });
+                        </script>
+                    <?php endif; ?>
                 <?php endif; ?>
             </div>
         </div>
@@ -858,18 +1057,16 @@ $contas = $db->fetchAll(
                                 </h5>
                                 <small class="text-muted">Mostra todos os pedidos com pagamentos fiado (quitados e pendentes)</small>
                             </div>
-                            <div>
-                                <button class="btn btn-success btn-sm" onclick="forcarCarregamentoFiado()">
-                                    <i class="fas fa-play me-1"></i>
-                                    Carregar Agora
-                                </button>
+                            <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
+                                <div class="input-group input-group-sm" style="width:190px">
+                                    <input type="text" inputmode="numeric" id="buscaPedidoFiado" class="form-control" placeholder="Nº do pedido"
+                                           onkeydown="if (event.key === 'Enter') { event.preventDefault(); atualizarPedidosFiado(); }">
+                                    <button class="btn btn-primary" type="button" onclick="atualizarPedidosFiado()" title="Buscar pelo número do pedido"><i class="fas fa-search"></i></button>
+                                    <button class="btn btn-outline-secondary" type="button" onclick="limparBuscaPedidoFiado()" title="Limpar busca"><i class="fas fa-times"></i></button>
+                                </div>
                                 <button class="btn btn-primary btn-sm" onclick="atualizarPedidosFiado()">
                                     <i class="fas fa-sync-alt me-1"></i>
                                     Atualizar
-                                </button>
-                                <button class="btn btn-warning btn-sm" onclick="console.log('🔍 Teste manual'); atualizarPedidosFiado();">
-                                    <i class="fas fa-bug me-1"></i>
-                                    Debug
                                 </button>
                             </div>
                         </div>
@@ -897,64 +1094,42 @@ $contas = $db->fetchAll(
                     </div>
                 </div>
 
-                <!-- Tab Relatórios -->
-                <div class="tab-pane fade" id="relatorios" role="tabpanel">
+                </div>
+
+                <!-- Tab NFC-e -->
+                <div class="tab-pane fade" id="nfce-financeiro" role="tabpanel">
                     <div class="card mt-3">
-                        <div class="card-header">
-                            <h5 class="mb-0">
-                                <i class="fas fa-chart-bar me-2"></i>
-                                Relatórios Financeiros
-                            </h5>
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <h5 class="mb-0"><i class="fas fa-receipt me-2 text-success"></i> Notas Fiscais Eletrônicas (NFC-e)</h5>
+                            <div class="d-flex gap-2 flex-wrap">
+                                <button class="btn btn-sm btn-outline-primary" onclick="abrirModalExportarNfce()" title="Exportar CSV/ZIP ou enviar por e-mail para o contador, por período">
+                                    <i class="fas fa-file-export me-1"></i> Exportar / Enviar
+                                </button>
+                                <a href="index.php?view=notas_fiscais" class="btn btn-sm btn-outline-success">
+                                    <i class="fas fa-external-link-alt me-1"></i> Ver todas
+                                </a>
+                            </div>
                         </div>
                         <div class="card-body">
-                            <div class="row">
-                                <div class="col-md-4 mb-3">
-                                    <div class="card h-100">
-                                        <div class="card-body text-center">
-                                            <i class="fas fa-chart-line fa-3x text-primary mb-3"></i>
-                                            <h5>Fluxo de Caixa</h5>
-                                            <p class="text-muted">Análise de entradas e saídas</p>
-                                            <button class="btn btn-primary" onclick="gerarRelatorio('fluxo_caixa')">
-                                                Gerar Relatório
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="col-md-4 mb-3">
-                                    <div class="card h-100">
-                                        <div class="card-body text-center">
-                                            <i class="fas fa-chart-pie fa-3x text-success mb-3"></i>
-                                            <h5>Receitas por Categoria</h5>
-                                            <p class="text-muted">Distribuição das receitas</p>
-                                            <button class="btn btn-success" onclick="gerarRelatorio('receitas_categoria')">
-                                                Gerar Relatório
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="col-md-4 mb-3">
-                                    <div class="card h-100">
-                                        <div class="card-body text-center">
-                                            <i class="fas fa-chart-bar fa-3x text-warning mb-3"></i>
-                                            <h5>Despesas por Categoria</h5>
-                                            <p class="text-muted">Análise das despesas</p>
-                                            <button class="btn btn-warning" onclick="gerarRelatorio('despesas_categoria')">
-                                                Gerar Relatório
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
+                            <!-- Resumo cards -->
+                            <div class="row g-3 mb-3" id="nfce-resumo-cards">
+                                <div class="col-4 text-center"><div class="spinner-border spinner-border-sm text-success"></div></div>
+                            </div>
+                            <!-- Tabela -->
+                            <div id="nfce-financeiro-tabela">
+                                <div class="text-center py-3"><div class="spinner-border text-success"></div></div>
                             </div>
                         </div>
                     </div>
                 </div>
-                </div>
+
             </div>
         </div>
     </div>
 
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="assets/js/sidebar.js"></script>
@@ -965,9 +1140,7 @@ $contas = $db->fetchAll(
     <script>
         // Inicializar Select2
         $(document).ready(function() {
-            $('.form-select').select2({
-                theme: 'bootstrap-5'
-            });
+            // (os filtros continuam como seletores nativos: o Select2 sem o tema do Bootstrap 5 deixava as caixas sem borda)
             
             // Carregar pedidos fiado quando a aba for ativada
             $('#pedidos-fiado-tab').on('shown.bs.tab', function () {
@@ -1144,14 +1317,6 @@ $contas = $db->fetchAll(
                         cancelButtonText: 'Cancelar',
                         width: '800px',
                         didOpen: () => {
-                            // Initialize Select2 if available
-                            if (typeof $ !== 'undefined' && $.fn.select2) {
-                                $('#editCategoria, #editConta, #editContaDestino').select2({
-                                    theme: 'bootstrap-5',
-                                    dropdownParent: Swal.getContainer()
-                                });
-                            }
-                            
                             // Show/hide conta destino based on tipo
                             const tipoSelect = document.getElementById('editTipoLancamento');
                             const contaDestinoSection = document.getElementById('editContaDestinoSection');
@@ -1451,9 +1616,9 @@ $contas = $db->fetchAll(
                         </head>
                         <body>
                             <div class="header">
-                                <div class="empresa">DIVINO LANCHES</div>
-                                <div class="endereco">Rua das Flores, 123 - Centro</div>
-                                <div class="endereco">Tel: (11) 99999-9999</div>
+                                <div class="empresa"><?php echo htmlspecialchars(mb_strtoupper($filial['nome'] ?? ($tenant['nome'] ?? ''))); ?></div>
+                                <div class="endereco"><?php echo htmlspecialchars($filial['endereco'] ?? ''); ?></div>
+                                <div class="endereco"><?php echo !empty($filial['telefone']) ? 'Tel: ' . htmlspecialchars($filial['telefone']) : ''; ?></div>
                             </div>
                             
                             <div class="pedido-info">
@@ -1538,6 +1703,18 @@ $contas = $db->fetchAll(
             });
         }
 
+        // número digitado na busca da aba "Pedidos Fiado" (só dígitos); vazio = sem busca
+        function buscaPedidoFiadoAtual() {
+            const campo = document.getElementById('buscaPedidoFiado');
+            return campo ? campo.value.replace(/\D/g, '') : '';
+        }
+
+        function limparBuscaPedidoFiado() {
+            const campo = document.getElementById('buscaPedidoFiado');
+            if (campo) campo.value = '';
+            atualizarPedidosFiado();
+        }
+
         function atualizarPedidosFiado() {
             console.log('🔄 Iniciando atualização de pedidos fiado...');
             
@@ -1564,6 +1741,7 @@ $contas = $db->fetchAll(
             let url = 'mvc/ajax/financeiro.php?action=buscar_pedidos_fiado';
             if (dataInicio) url += '&data_inicio=' + encodeURIComponent(dataInicio);
             if (dataFim) url += '&data_fim=' + encodeURIComponent(dataFim);
+            if (buscaPedidoFiadoAtual()) url += '&busca_pedido=' + buscaPedidoFiadoAtual();
             
             console.log('🌐 Fazendo requisição para: ' + url);
             
@@ -1713,6 +1891,7 @@ $contas = $db->fetchAll(
             let url = 'mvc/ajax/financeiro.php?action=buscar_pedidos_fiado';
             if (dataInicio) url += '&data_inicio=' + encodeURIComponent(dataInicio);
             if (dataFim) url += '&data_fim=' + encodeURIComponent(dataFim);
+            if (buscaPedidoFiadoAtual()) url += '&busca_pedido=' + buscaPedidoFiadoAtual();
             
             // Buscar dados do pedido usando o endpoint que já funciona
             fetch(url, {
@@ -1964,6 +2143,7 @@ $contas = $db->fetchAll(
             formData.append('action', 'buscar_pedidos_fiado');
             if (dataInicio) formData.append('data_inicio', dataInicio);
             if (dataFim) formData.append('data_fim', dataFim);
+            if (buscaPedidoFiadoAtual()) formData.append('busca_pedido', buscaPedidoFiadoAtual());
             
             fetch('mvc/ajax/financeiro.php', {
                 method: 'POST',
@@ -2198,7 +2378,7 @@ $contas = $db->fetchAll(
 
         // Funções para relatórios
         function abrirModalRelatorio() {
-            window.location.href = 'index.php?view=gerar_relatorios';
+            window.location.href = 'index.php?view=relatorios';
         }
 
         function gerarRelatorio(tipo) {
@@ -2263,6 +2443,7 @@ $contas = $db->fetchAll(
             formData.append('action', 'buscar_pedidos_fiado');
             if (dataInicio) formData.append('data_inicio', dataInicio);
             if (dataFim) formData.append('data_fim', dataFim);
+            if (buscaPedidoFiadoAtual()) formData.append('busca_pedido', buscaPedidoFiadoAtual());
             
             fetch('mvc/ajax/financeiro.php', {
                 method: 'POST',
@@ -2679,27 +2860,26 @@ $contas = $db->fetchAll(
         
         // Funções de exportação e importação
         function exportarDados(tipo) {
-            const actions = {
-                'financial': 'export_financial',
-                'orders': 'export_orders',
-                'paid_orders': 'export_paid_orders',
-                'credit_orders': 'export_credit_orders'
-            };
-            
-            const action = actions[tipo];
-            if (!action) {
+            // tipo da tela -> tipo do exportador (api/exportar.php, CSV que abre no Excel)
+            const tipos = { financial: 'lancamentos', orders: 'pedidos', paid_orders: 'quitados', credit_orders: 'fiado' };
+            if (!tipos[tipo]) {
                 alert('Tipo de exportação inválido');
                 return;
             }
-            
-            // Criar link de download
-            const url = `api/export_excel_fixed.php?action=${action}`;
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = '';
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            const f = document.getElementById('filtroForm');
+            const campo = (n) => (f && f.elements[n] ? f.elements[n].value : '');
+            const p = new URLSearchParams({ tipo: tipos[tipo] });
+            if (tipo !== 'credit_orders') { // o fiado em aberto é sempre o saldo atual, sem período
+                if (campo('data_inicio')) p.set('data_inicio', campo('data_inicio'));
+                if (campo('data_fim')) p.set('data_fim', campo('data_fim'));
+            }
+            if (tipo === 'financial') {
+                if (['receita', 'despesa'].includes(campo('tipo'))) p.set('tipo_lancamento', campo('tipo'));
+                if (campo('categoria_id')) p.set('categoria_id', campo('categoria_id'));
+                if (campo('conta_id')) p.set('conta_id', campo('conta_id'));
+            }
+            // download pelo navegador (a sessão vai junto); se a resposta for erro, o navegador mostra o JSON
+            window.location.href = 'api/exportar.php?' + p.toString();
         }
         
         function abrirModalImportacao() {
@@ -2802,5 +2982,310 @@ $contas = $db->fetchAll(
             </div>
         </div>
     </div>
+
+    <!-- Modal Exportar/Enviar NFC-e por período -->
+    <div class="modal fade" id="modalExportarNfce" tabindex="-1" aria-labelledby="modalExportarNfceLabel" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="modalExportarNfceLabel">
+                        <i class="fas fa-file-export me-2"></i> Exportar / Enviar NFC-e
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Período</label>
+                        <select class="form-select" id="nfcePeriodoPreset" onchange="onMudarPeriodoPresetNfce()">
+                            <option value="mes_atual">Este mês</option>
+                            <option value="mes_passado">Mês passado</option>
+                            <option value="15dias">Últimos 15 dias</option>
+                            <option value="30dias">Últimos 30 dias</option>
+                            <option value="tudo">Tudo (sem filtro de data)</option>
+                            <option value="custom">Personalizado…</option>
+                        </select>
+                    </div>
+                    <div class="row g-2 mb-3" id="nfcePeriodoCustomRow" style="display:none">
+                        <div class="col-6">
+                            <label class="form-label small">De</label>
+                            <input type="date" id="nfceDataInicio" class="form-control">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small">Até</label>
+                            <input type="date" id="nfceDataFim" class="form-control">
+                        </div>
+                    </div>
+                    <div class="mb-1">
+                        <label class="form-label fw-semibold">Status</label>
+                        <select class="form-select" id="nfceStatusFiltro">
+                            <option value="all">Todas</option>
+                            <option value="issued">Somente autorizadas</option>
+                            <option value="cancelled">Somente canceladas</option>
+                        </select>
+                    </div>
+                    <div class="form-text mb-2">
+                        As exportações abaixo consideram <strong>todas</strong> as notas do período, não apenas as que estão sendo exibidas na tela.
+                    </div>
+                    <hr>
+                    <div class="d-grid gap-2">
+                        <button type="button" class="btn btn-outline-primary" onclick="baixarCsvNfcePeriodo()">
+                            <i class="fas fa-file-csv me-1"></i> Baixar planilha CSV
+                        </button>
+                        <button type="button" class="btn btn-outline-dark" onclick="baixarZipNfcePeriodo()">
+                            <i class="fas fa-file-archive me-1"></i> Baixar XMLs (ZIP)
+                        </button>
+                        <button type="button" class="btn btn-success" id="btnEnviarContadorNfce" onclick="enviarContadorNfcePeriodo()">
+                            <i class="fas fa-paper-plane me-1"></i> Enviar para o contador por e-mail
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+<script>
+let _nfceFinanceiroCarregado = false;
+
+let _nfceNotasCache = [];
+
+function abrirModalExportarNfce() {
+    document.getElementById('nfcePeriodoPreset').value = 'mes_atual';
+    document.getElementById('nfcePeriodoCustomRow').style.display = 'none';
+    document.getElementById('nfceStatusFiltro').value = 'all';
+    new bootstrap.Modal(document.getElementById('modalExportarNfce')).show();
+}
+
+function onMudarPeriodoPresetNfce() {
+    const preset = document.getElementById('nfcePeriodoPreset').value;
+    document.getElementById('nfcePeriodoCustomRow').style.display = preset === 'custom' ? '' : 'none';
+    if (preset === 'custom' && !document.getElementById('nfceDataInicio').value) {
+        const hoje = new Date();
+        document.getElementById('nfceDataFim').value = hoje.toISOString().slice(0,10);
+        document.getElementById('nfceDataInicio').value = hoje.toISOString().slice(0,10);
+    }
+}
+
+// Converte o preset (ou datas personalizadas) selecionado em {inicio, fim} no formato YYYY-MM-DD.
+// Retorna {inicio:null, fim:null} para "tudo" (sem filtro de data).
+function resolverPeriodoNfce() {
+    const preset = document.getElementById('nfcePeriodoPreset').value;
+    const fmt = d => d.toISOString().slice(0,10);
+    const hoje = new Date();
+
+    if (preset === 'tudo') return { inicio: null, fim: null };
+
+    if (preset === 'custom') {
+        const inicio = document.getElementById('nfceDataInicio').value;
+        const fim = document.getElementById('nfceDataFim').value;
+        if (!inicio || !fim) return null;
+        return { inicio, fim };
+    }
+
+    if (preset === '15dias' || preset === '30dias') {
+        const dias = preset === '15dias' ? 15 : 30;
+        const inicio = new Date(hoje); inicio.setDate(inicio.getDate() - dias);
+        return { inicio: fmt(inicio), fim: fmt(hoje) };
+    }
+
+    if (preset === 'mes_passado') {
+        const inicio = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
+        const fim    = new Date(hoje.getFullYear(), hoje.getMonth(), 0);
+        return { inicio: fmt(inicio), fim: fmt(fim) };
+    }
+
+    // mes_atual (padrão)
+    const inicio = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+    return { inicio: fmt(inicio), fim: fmt(hoje) };
+}
+
+function baixarCsvNfcePeriodo() {
+    const periodo = resolverPeriodoNfce();
+    if (!periodo) {
+        Swal.fire({ toast:true, position:'top-end', icon:'warning', title:'Informe as duas datas do período personalizado', showConfirmButton:false, timer:2500 });
+        return;
+    }
+    const status = document.getElementById('nfceStatusFiltro').value;
+    let url = 'mvc/ajax/fiscal_info.php?action=export_csv&status=' + encodeURIComponent(status);
+    if (periodo.inicio) url += '&data_inicio=' + periodo.inicio + '&data_fim=' + periodo.fim;
+    window.location.href = url;
+}
+
+function baixarZipNfcePeriodo() {
+    const periodo = resolverPeriodoNfce();
+    if (!periodo) {
+        Swal.fire({ toast:true, position:'top-end', icon:'warning', title:'Informe as duas datas do período personalizado', showConfirmButton:false, timer:2500 });
+        return;
+    }
+    const status = document.getElementById('nfceStatusFiltro').value;
+    let url = 'mvc/ajax/fiscal_info.php?action=download_xmls_zip&status=' + encodeURIComponent(status);
+    if (periodo.inicio) url += '&data_inicio=' + periodo.inicio + '&data_fim=' + periodo.fim;
+    window.location.href = url;
+}
+
+function enviarContadorNfcePeriodo() {
+    const periodo = resolverPeriodoNfce();
+    if (!periodo || !periodo.inicio) {
+        Swal.fire({ toast:true, position:'top-end', icon:'warning', title:'Selecione um período com data inicial e final para enviar por e-mail', showConfirmButton:false, timer:3000 });
+        return;
+    }
+    const btn = document.getElementById('btnEnviarContadorNfce');
+    const htmlOriginal = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Enviando...';
+
+    fetch('mvc/ajax/fiscal_info.php?action=enviar_relatorio_contador', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data_inicio: periodo.inicio, data_fim: periodo.fim })
+    })
+    .then(r => r.json())
+    .then(d => {
+        btn.disabled = false;
+        btn.innerHTML = htmlOriginal;
+        if (d.success) {
+            bootstrap.Modal.getInstance(document.getElementById('modalExportarNfce'))?.hide();
+            Swal.fire('Enviado!', d.message || 'Relatório enviado ao contador com sucesso.', 'success');
+        } else {
+            Swal.fire('Não foi possível enviar', d.error || 'Falha ao enviar e-mail.', 'error');
+        }
+    })
+    .catch(() => {
+        btn.disabled = false;
+        btn.innerHTML = htmlOriginal;
+        Swal.fire('Erro', 'Erro de comunicação ao tentar enviar.', 'error');
+    });
+}
+
+function carregarNotasFiscaisFinanceiro() {
+    if (_nfceFinanceiroCarregado) return;
+    _nfceFinanceiroCarregado = true;
+
+    fetch('mvc/ajax/fiscal_info.php?action=listar_notas')
+        .then(r => r.json())
+        .then(data => {
+            if (!data.success) {
+                document.getElementById('nfce-financeiro-tabela').innerHTML =
+                    '<div class="alert alert-warning">' + (data.error || 'Erro ao carregar') + '</div>';
+                return;
+            }
+
+            // Cards resumo
+            const auth = data.resumo.issued || {qtd:0, total:0};
+            const canc = data.resumo.cancelled || {qtd:0, total:0};
+            document.getElementById('nfce-resumo-cards').innerHTML = `
+                <div class="col-md-4">
+                    <div class="card border-0 bg-success bg-opacity-10 text-center p-3">
+                        <div class="fs-4 fw-bold text-success">${auth.qtd}</div>
+                        <div class="small text-muted">Autorizadas</div>
+                        <div class="fw-bold text-success">R$ ${fmtMoeda(auth.total)}</div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card border-0 bg-danger bg-opacity-10 text-center p-3">
+                        <div class="fs-4 fw-bold text-danger">${canc.qtd}</div>
+                        <div class="small text-muted">Canceladas</div>
+                        <div class="fw-bold text-danger">R$ ${fmtMoeda(canc.total)}</div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card border-0 bg-primary bg-opacity-10 text-center p-3">
+                        <div class="fs-4 fw-bold text-primary">${data.total}</div>
+                        <div class="small text-muted">Total notas</div>
+                        <div class="fw-bold text-primary">R$ ${fmtMoeda(auth.total)}</div>
+                    </div>
+                </div>`;
+
+            // Tabela
+            if (!data.notas.length) {
+                document.getElementById('nfce-financeiro-tabela').innerHTML =
+                    '<div class="text-center py-4 text-muted"><i class="fas fa-receipt fs-2 d-block mb-2 opacity-25"></i>Nenhuma nota emitida ainda.</div>';
+                return;
+            }
+
+            _nfceNotasCache = data.notas;
+            const rows = data.notas.map(n => {
+                const badge = n.status === 'issued'
+                    ? '<span class="badge bg-success">Autorizada</span>'
+                    : n.status === 'cancelled'
+                        ? '<span class="badge bg-danger">Cancelada</span>'
+                        : '<span class="badge bg-secondary">' + n.status + '</span>';
+                const chaveShort = n.chave_acesso ? n.chave_acesso.substring(0,22) + '…' : '–';
+                const data_fmt = n.data_emissao ? new Date(n.data_emissao).toLocaleString('pt-BR') : '–';
+                return `<tr>
+                    <td><strong>${n.numero_nota || '–'}</strong></td>
+                    <td>${n.serie_nota || '1'}</td>
+                    <td>${n.pedido_id ? '<a href="index.php?view=fechar_pedido&pedido_id=' + n.pedido_id + '">#' + n.pedido_id + '</a>' : '–'}</td>
+                    <td>R$ ${fmtMoeda(n.valor_total)}</td>
+                    <td>${badge}</td>
+                    <td>${data_fmt}</td>
+                    <td><code style="font-size:10px">${chaveShort}</code></td>
+                    <td class="text-nowrap">
+                        ${n.chave_acesso ? `<button class="btn btn-sm btn-outline-secondary me-1" onclick="copiarChaveNfce('${n.chave_acesso}')" title="Copiar chave"><i class="fas fa-copy"></i></button>` : ''}
+                        ${n.tem_xml ? `<button class="btn btn-sm btn-outline-success me-1" onclick="window.open('mvc/ajax/fiscal_info.php?action=imprimir_nfce&nota_id=${n.id}','_blank','width=420,height=700,scrollbars=yes')" title="Imprimir NFC-e"><i class="fas fa-print"></i></button>` : ''}
+                        ${n.tem_xml ? `<button class="btn btn-sm btn-outline-primary me-1" onclick="baixarXmlNfce(${n.id})" title="Baixar XML"><i class="fas fa-file-code"></i></button>` : ''}
+                        ${n.status === 'issued' ? `<button class="btn btn-sm btn-outline-danger" onclick="cancelarNotaFinanceiro(${n.id},'${n.numero_nota||''}')" title="Cancelar NFC-e"><i class="fas fa-ban"></i></button>` : ''}
+                    </td>
+                </tr>`;
+            }).join('');
+
+            document.getElementById('nfce-financeiro-tabela').innerHTML = `
+                <div class="table-responsive">
+                    <table class="table table-hover table-sm align-middle">
+                        <thead class="table-light">
+                            <tr><th>Nº</th><th>Série</th><th>Pedido</th><th>Valor</th><th>Status</th><th>Emissão</th><th>Chave</th><th></th></tr>
+                        </thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>`;
+        })
+        .catch(() => {
+            document.getElementById('nfce-financeiro-tabela').innerHTML =
+                '<div class="alert alert-danger">Erro de comunicação</div>';
+        });
+}
+
+function fmtMoeda(v) { return parseFloat(v||0).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+(?!\d))/g,'.'); }
+
+function copiarChaveNfce(chave) {
+    navigator.clipboard.writeText(chave).then(() => {
+        Swal.fire({ toast:true, position:'top-end', icon:'success', title:'Chave copiada!', showConfirmButton:false, timer:2000 });
+    });
+}
+
+function baixarXmlNfce(id) {
+    window.location.href = 'mvc/ajax/fiscal_info.php?action=download_xml&nota_id=' + id;
+}
+
+function cancelarNotaFinanceiro(notaId, numeroNota) {
+    Swal.fire({
+        title: 'Cancelar NFC-e?',
+        html: `Deseja cancelar a Nota Fiscal nº <strong>${numeroNota}</strong>?<br><small class="text-muted">Esta ação é irreversível e será enviada ao SEFAZ.</small>`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#d33',
+        cancelButtonColor: '#6c757d',
+        confirmButtonText: 'Sim, cancelar',
+        cancelButtonText: 'Não'
+    }).then(result => {
+        if (!result.isConfirmed) return;
+        Swal.fire({ title: 'Cancelando...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+        fetch('mvc/ajax/fiscal_info.php?action=cancelar_nfce', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nota_id: notaId })
+        })
+        .then(r => r.json())
+        .then(d => {
+            if (d.success) {
+                Swal.fire('Cancelada!', d.message || 'Nota cancelada com sucesso.', 'success');
+                _nfceFinanceiroCarregado = false;
+                carregarNotasFiscaisFinanceiro();
+            } else {
+                Swal.fire('Erro', d.error || 'Falha ao cancelar.', 'error');
+            }
+        })
+        .catch(() => Swal.fire('Erro', 'Falha de comunicação.', 'error'));
+    });
+}
+</script>
 </body>
 </html>

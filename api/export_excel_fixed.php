@@ -1,28 +1,8 @@
 <?php
 // Fixed Excel Export - Creates proper Excel files
-require_once __DIR__ . '/../config/database.php';
-
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type');
-
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    exit(0);
-}
+require_once __DIR__ . '/_contexto.php'; // login + $pdo, $tenantId e $filialId vindos da sessão
 
 try {
-    // Initialize database connection
-    $pdo = new PDO(
-        "pgsql:host=" . DB_HOST . ";port=" . DB_PORT . ";dbname=" . DB_NAME,
-        DB_USER,
-        DB_PASS,
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-    );
-    
-    // Get tenant and filial from session or use defaults
-    $tenantId = 1; // Default tenant
-    $filialId = 1;  // Default filial
-    
     $action = $_GET['action'] ?? $_POST['action'] ?? '';
     
     switch ($action) {
@@ -39,20 +19,24 @@ try {
             break;
             
         case 'export_orders':
-            exportOrdersFixed($pdo, $tenantId, $filialId);
-            break;
+            // exportação financeira refeita em api/exportar.php (esta versão consultava colunas que não existem)
+            header('Location: exportar.php?tipo=pedidos&' . http_build_query(array_intersect_key($_GET, array_flip(['data_inicio', 'data_fim']))));
+            exit;
             
         case 'export_financial':
-            exportFinancialFixed($pdo, $tenantId, $filialId);
-            break;
+            // exportação financeira refeita em api/exportar.php (esta versão consultava colunas que não existem)
+            header('Location: exportar.php?tipo=lancamentos&' . http_build_query(array_intersect_key($_GET, array_flip(['data_inicio', 'data_fim']))));
+            exit;
             
         case 'export_paid_orders':
-            exportPaidOrdersFixed($pdo, $tenantId, $filialId);
-            break;
+            // exportação financeira refeita em api/exportar.php (esta versão consultava colunas que não existem)
+            header('Location: exportar.php?tipo=quitados&' . http_build_query(array_intersect_key($_GET, array_flip(['data_inicio', 'data_fim']))));
+            exit;
             
         case 'export_credit_orders':
-            exportCreditOrdersFixed($pdo, $tenantId, $filialId);
-            break;
+            // exportação financeira refeita em api/exportar.php (esta versão consultava colunas que não existem)
+            header('Location: exportar.php?tipo=fiado&' . http_build_query(array_intersect_key($_GET, array_flip(['data_inicio', 'data_fim']))));
+            exit;
             
         default:
             throw new Exception('Invalid action');

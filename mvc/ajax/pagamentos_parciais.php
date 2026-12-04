@@ -263,7 +263,11 @@ try {
                 }
                 
                 // Check if order is already finalized or cancelled
-                if (in_array($pedido['status'], ['Finalizado', 'Cancelado'])) {
+                $statusPedido = trim((string) ($pedido['status'] ?? ''));
+                if ($statusPedido === '') {
+                    $statusPedido = 'Pendente';
+                }
+                if (in_array($statusPedido, ['Finalizado', 'Cancelado'], true)) {
                     throw new \Exception('Cannot add payment to a finalized or cancelled order');
                 }
                 
@@ -367,7 +371,12 @@ try {
                     'saldo_devedor' => $saldoDevedorFinal,
                     'status_pagamento' => $statusPagamento
                 ];
-                
+
+                $statusAtual = trim((string) ($pedido['status'] ?? ''));
+                if ($statusAtual === '') {
+                    $statusAtual = 'Pendente';
+                }
+
                 // If fully paid, update order status and client info
                 if ($statusPagamento === 'quitado') {
                     $updateData['status'] = 'Finalizado';
@@ -389,6 +398,7 @@ try {
                              WHERE idmesa = ? 
                              AND idpedido != ? 
                              AND status NOT IN ('Finalizado', 'Cancelado')
+                             AND COALESCE(status_pagamento, '') != 'quitado'
                              AND tenant_id = ? 
                              AND filial_id = ?",
                             [$pedido['idmesa'], $pedidoId, $tenantId, $filialId]
@@ -400,10 +410,12 @@ try {
                                 'mesas',
                                 ['status' => '1', 'cliente_nome' => null, 'cliente_telefone' => null],
                                 'id_mesa = ? AND tenant_id = ? AND filial_id = ?',
-                                [$pedido['idmesa'], $tenantId, $filialId]
+                                [(string) $pedido['idmesa'], $tenantId, $filialId]
                             );
                         }
                     }
+                } elseif ($statusPagamento === 'parcial' && $statusAtual !== 'Finalizado') {
+                    $updateData['status'] = $statusAtual;
                 }
                 
                 // For FIADO payments, still update client info but don't change table status
@@ -575,8 +587,12 @@ try {
             $valorTotalMesa = 0;
             
             foreach ($pedidosMesa as $pedido) {
+                $statusPedido = trim((string) ($pedido['status'] ?? ''));
+                if ($statusPedido === '') {
+                    $statusPedido = 'Pendente';
+                }
                 // Excluir pedidos finalizados, cancelados ou quitados
-                if (!in_array($pedido['status'], ['Finalizado', 'Cancelado']) && $pedido['status_pagamento'] != 'quitado') {
+                if (!in_array($statusPedido, ['Finalizado', 'Cancelado'], true) && ($pedido['status_pagamento'] ?? '') != 'quitado') {
                     $valorTotalMesa += (float)($pedido['valor_total'] ?? 0);
                     
                     // Usar o saldo_devedor do banco que já considera todos os pagamentos (incluindo FIADO)
@@ -637,7 +653,7 @@ try {
 
             // Obter todos os pedidos ativos da mesa com saldo devedor
             $pedidosMesa = $db->fetchAll(
-                "SELECT idpedido, saldo_devedor, valor_total, status_pagamento FROM pedido WHERE idmesa = ? AND status NOT IN ('Finalizado', 'Cancelado') AND status_pagamento != 'quitado' AND tenant_id = ? AND filial_id = ? ORDER BY created_at ASC",
+                "SELECT idpedido, saldo_devedor, valor_total, status_pagamento, status FROM pedido WHERE idmesa = ? AND COALESCE(NULLIF(TRIM(status), ''), 'Pendente') NOT IN ('Finalizado', 'Cancelado') AND COALESCE(status_pagamento, '') != 'quitado' AND tenant_id = ? AND filial_id = ? ORDER BY created_at ASC",
                 [$mesaId, $tenantId, $filialId]
             );
 
@@ -766,11 +782,15 @@ try {
 
                 // Determinar novo status de pagamento e status do pedido
                 $novoStatusPagamento = 'pendente';
-                $novoStatusPedido = $pedido['status']; // Mantém o status atual por padrão
+                $statusAtual = trim((string) ($pedido['status'] ?? ''));
+                if ($statusAtual === '') {
+                    $statusAtual = 'Pendente';
+                }
+                $novoStatusPedido = $statusAtual;
 
                 if ($novoSaldoDevedor <= 0.01) {
                     $novoStatusPagamento = 'quitado';
-                    $novoStatusPedido = 'Finalizado'; // Finaliza o pedido
+                    $novoStatusPedido = 'Finalizado';
                 } elseif ($totalPagoPedido > 0) {
                     $novoStatusPagamento = 'parcial';
                 }
@@ -792,16 +812,20 @@ try {
             );
             
             foreach ($pedidosAtualizados as $pedido) {
+                $statusPedido = trim((string) ($pedido['status'] ?? ''));
+                if ($statusPedido === '') {
+                    $statusPedido = 'Pendente';
+                }
                 // Se o pedido não está finalizado/cancelado E o status de pagamento não é 'quitado', ele ainda está pendente
-                if (!in_array($pedido['status'], ['Finalizado', 'Cancelado']) && $pedido['status_pagamento'] != 'quitado') {
+                if (!in_array($statusPedido, ['Finalizado', 'Cancelado'], true) && ($pedido['status_pagamento'] ?? '') != 'quitado') {
                     $pedidosPendentesAposPagamento++;
                 }
             }
 
             if ($pedidosPendentesAposPagamento == 0) {
                 $db->query(
-                    "UPDATE mesas SET status = 'livre', cliente_nome = NULL, cliente_telefone = NULL WHERE id_mesa = ? AND tenant_id = ? AND filial_id = ?",
-                    [$mesaId, $tenantId, $filialId]
+                    "UPDATE mesas SET status = '1', cliente_nome = NULL, cliente_telefone = NULL WHERE id_mesa = ? AND tenant_id = ? AND filial_id = ?",
+                    [(string) $mesaId, $tenantId, $filialId]
                 );
                 $mesaLiberada = true;
             }
@@ -814,7 +838,11 @@ try {
             
             $saldoRestante = 0;
             foreach ($pedidosAtualizadosCompleto as $pedido) {
-                if (!in_array($pedido['status'], ['Finalizado', 'Cancelado']) && $pedido['status_pagamento'] != 'quitado') {
+                $statusPedido = trim((string) ($pedido['status'] ?? ''));
+                if ($statusPedido === '') {
+                    $statusPedido = 'Pendente';
+                }
+                if (!in_array($statusPedido, ['Finalizado', 'Cancelado'], true) && ($pedido['status_pagamento'] ?? '') != 'quitado') {
                     // Usar saldo_devedor do banco de dados (que já está correto)
                     $saldoRestante += (float)($pedido['saldo_devedor'] ?? 0);
                 }

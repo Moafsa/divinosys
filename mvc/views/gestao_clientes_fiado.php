@@ -396,6 +396,11 @@ if ($tenant && $filial) {
                                                 </td>
                                                 <td class="text-end">
                                                     <div class="btn-group">
+                                                        <button type="button" class="btn btn-sm btn-outline-secondary js-historico" title="Exportar histórico completo"
+                                                            data-ref="<?= (($cliente['origem'] ?? 'clientes_fiado') === 'clientes_fiado' ? 'f-' : '') . (int)$cliente['id'] ?>"
+                                                            data-nome="<?= htmlspecialchars($cliente['nome']) ?>">
+                                                            <i class="fas fa-file-export"></i> Histórico
+                                                        </button>
                                                         <button type="button" class="btn btn-sm btn-primary" onclick="abrirModalPedidosPagamento(<?= $cliente['id'] ?>, '<?= htmlspecialchars(addslashes($cliente['nome'])) ?>', <?= $cliente['saldo_devedor'] ?>, '<?= $cliente['origem'] ?? 'clientes_fiado' ?>')" title="Ver Pedidos e Receber">
                                                             <i class="fas fa-list"></i> Receber
                                                         </button>
@@ -445,6 +450,7 @@ if ($tenant && $filial) {
                                     <th>Valor Total</th>
                                     <th>Saldo Restante</th>
                                     <th>Status</th>
+                                    <th class="text-end">Abate agora</th>
                                 </tr>
                             </thead>
                             <tbody id="tbodyPedidosPendente">
@@ -461,8 +467,12 @@ if ($tenant && $filial) {
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="form-label">Valor a Pagar (R$)</label>
-                                <input type="number" class="form-control" id="valor_pagamento_lote" step="0.01" min="0.01" placeholder="0.00">
-                                <small class="text-muted">Abaterá automaticamente os pedidos mais antigos.</small>
+                                <input type="number" class="form-control" id="valor_pagamento_lote" step="0.01" min="0.01" placeholder="0.00" oninput="atualizarPrevia()">
+                                <div class="mt-2">
+                                    <div class="form-check"><input class="form-check-input" type="radio" name="modo_lote" id="modoAntigos" value="antigos" checked onchange="atualizarPrevia()"><label class="form-check-label" for="modoAntigos">Quitar dos <b>mais antigos</b> para os mais novos</label></div>
+                                    <div class="form-check"><input class="form-check-input" type="radio" name="modo_lote" id="modoProp" value="proporcional" onchange="atualizarPrevia()"><label class="form-check-label" for="modoProp">Ratear <b>proporcionalmente</b> entre todos os pedidos</label></div>
+                                </div>
+                                <small class="text-muted d-block mt-1" id="resumoPrevia">Digite o valor para ver como ele será abatido.</small>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">Forma de Pagamento</label>
@@ -478,6 +488,7 @@ if ($tenant && $filial) {
                     </div>
                 </div>
                 <div class="modal-footer border-0 pt-0 mt-3">
+                    <button type="button" class="btn btn-outline-secondary me-auto" onclick="exportarHistoricoDoModal()"><i class="fas fa-file-export"></i> Exportar histórico</button>
                     <button type="button" class="btn btn-light" data-bs-dismiss="modal">Fechar</button>
                     <button type="button" class="btn btn-success px-4" onclick="confirmarPagamentoLote()"><i class="fas fa-check"></i> Processar Pagamento</button>
                 </div>
@@ -492,6 +503,7 @@ if ($tenant && $filial) {
     <script src="https://cdn.datatables.net/1.13.7/js/dataTables.bootstrap5.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script src="assets/js/sidebar.js"></script>
+    <script src="assets/js/exportar-cliente.js"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function() {
             // Inicializar DataTables se não houver inicializado
@@ -512,6 +524,12 @@ if ($tenant && $filial) {
 
         let modalPagamentoLote = null;
 
+        function exportarHistoricoDoModal() {
+            const id = document.getElementById('pagamentoClienteId').value;
+            const origem = document.getElementById('pagamentoClienteOrigem').value;
+            ExportarCliente.abrir((origem === 'clientes_fiado' ? 'f-' : '') + id, document.getElementById('pagamentoClienteNome').innerText);
+        }
+
         function abrirModalPedidosPagamento(clienteId, clienteNome, saldoDevedor, origem = 'clientes_fiado') {
             document.getElementById('pagamentoClienteId').value = clienteId;
             document.getElementById('pagamentoClienteOrigem').value = origem;
@@ -526,7 +544,10 @@ if ($tenant && $filial) {
 
             // Fetch pending orders
             const tbody = document.getElementById('tbodyPedidosPendente');
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center"><i class="fas fa-spinner fa-spin"></i> Carregando pedidos...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center"><i class="fas fa-spinner fa-spin"></i> Carregando pedidos...</td></tr>';
+            vendasModal = [];
+            document.getElementById('modoAntigos').checked = true;
+            document.getElementById('resumoPrevia').textContent = 'Digite o valor para ver como ele será abatido.';
             
             const formData = new FormData();
             formData.append('acao', 'listar_vendas_pendentes_cliente');
@@ -541,32 +562,65 @@ if ($tenant && $filial) {
             .then(data => {
                 tbody.innerHTML = '';
                 if (!data.success) {
-                    tbody.innerHTML = `<tr><td colspan="5" class="text-center text-danger">${data.message || 'Erro ao carregar pedidos.'}</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="6" class="text-center text-danger">${data.message || 'Erro ao carregar pedidos.'}</td></tr>`;
                     return;
                 }
-                if (data.vendas && data.vendas.length > 0) {
-                    data.vendas.forEach(v => {
-                        let statusBadge = v.status === 'pendente' ? '<span class="badge bg-warning">Pendente</span>' : '<span class="badge bg-info">Parcial</span>';
-                        tbody.innerHTML += `
-                            <tr>
-                                <td>${v.id}</td>
-                                <td>${new Date(v.data_venda).toLocaleDateString('pt-BR')}</td>
-                                <td>R$ ${parseFloat(v.valor_total).toFixed(2).replace('.', ',')}</td>
-                                <td>R$ ${parseFloat(v.saldo_devedor).toFixed(2).replace('.', ',')}</td>
-                                <td>${statusBadge}</td>
-                            </tr>
-                        `;
-                    });
-                } else {
-                    tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">Nenhum pedido pendente encontrado (possível erro de sincronização).</td></tr>';
+                vendasModal = data.vendas || [];
+                if (vendasModal.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">Nenhum pedido pendente encontrado (possível erro de sincronização).</td></tr>';
                 }
+                atualizarPrevia();
             })
             .catch(err => {
                 console.error(err);
-                tbody.innerHTML = '<tr><td colspan="5" class="text-center text-danger">Erro ao carregar pedidos.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger">Erro ao carregar pedidos.</td></tr>';
             });
 
             modalPagamentoLote.show();
+        }
+
+        let vendasModal = [];
+
+        // mesma conta do servidor (em centavos): "antigos" quita do mais antigo para o mais novo; "proporcional" divide pelo saldo de cada pedido
+        function alocarLocal(vendas, valor, modo) {
+            const centavos = Math.round((parseFloat(valor) || 0) * 100);
+            const saldos = vendas.map(v => Math.max(0, Math.round(parseFloat(v.saldo_devedor) * 100)));
+            const total = saldos.reduce((a, b) => a + b, 0);
+            const aloc = saldos.map(() => 0);
+            if (modo === 'proporcional' && total > 0) {
+                let dist = 0;
+                saldos.forEach((s, i) => { aloc[i] = Math.floor(centavos * s / total); dist += aloc[i]; });
+                let resto = centavos - dist;
+                saldos.forEach((s, i) => { if (resto > 0) { const add = Math.min(resto, s - aloc[i]); aloc[i] += add; resto -= add; } });
+            } else {
+                let resto = centavos;
+                saldos.forEach((s, i) => { if (resto > 0) { const add = Math.min(resto, s); aloc[i] = add; resto -= add; } });
+            }
+            return aloc.map(c => c / 100);
+        }
+
+        function atualizarPrevia() {
+            const tbody = document.getElementById('tbodyPedidosPendente');
+            if (!vendasModal.length) return;
+            const modo = document.getElementById('modoProp').checked ? 'proporcional' : 'antigos';
+            const valor = parseFloat(document.getElementById('valor_pagamento_lote').value) || 0;
+            const totalAberto = vendasModal.reduce((t, v) => t + parseFloat(v.saldo_devedor), 0);
+            const aloc = alocarLocal(vendasModal, Math.min(valor, totalAberto), modo);
+            const reais = n => 'R$ ' + n.toFixed(2).replace('.', ',');
+            let quitados = 0, parciais = 0;
+            tbody.innerHTML = vendasModal.map((v, i) => {
+                const saldo = parseFloat(v.saldo_devedor), pago = parseFloat(v.valor_pago) || 0;
+                const abate = aloc[i];
+                if (abate > 0) { if (abate >= saldo - 0.005) quitados++; else parciais++; }
+                const situacao = pago > 0.005 ? '<span class="badge bg-info">Parcial</span>' : '<span class="badge bg-warning text-dark">Pendente</span>';
+                const efeito = abate <= 0 ? '<span class="text-muted">—</span>' : (abate >= saldo - 0.005 ? '<span class="text-success fw-bold">' + reais(abate) + ' (quita)</span>' : '<span class="text-primary fw-bold">' + reais(abate) + '</span>');
+                return '<tr><td>' + (v.pedido_id || v.id) + '</td><td>' + new Date(v.data_venda).toLocaleDateString('pt-BR') + '</td><td>' + reais(parseFloat(v.valor_total)) + '</td>' +
+                    '<td>' + reais(saldo) + (pago > 0.005 ? '<br><small class="text-muted">já pago ' + reais(pago) + '</small>' : '') + '</td><td>' + situacao + '</td><td class="text-end">' + efeito + '</td></tr>';
+            }).join('');
+            const resumo = document.getElementById('resumoPrevia');
+            if (valor <= 0) resumo.textContent = 'Digite o valor para ver como ele será abatido.';
+            else if (valor > totalAberto + 0.009) resumo.innerHTML = '<span class="text-danger">O valor é maior que o total em aberto (' + reais(totalAberto) + ').</span>';
+            else resumo.textContent = quitados + (quitados === 1 ? ' pedido quitado' : ' pedidos quitados') + (parciais ? ' e ' + parciais + (parciais === 1 ? ' abatido em parte' : ' abatidos em parte') : '') + '.';
         }
 
         function confirmarPagamentoLote() {
@@ -592,6 +646,7 @@ if ($tenant && $filial) {
             formData.append('origem', origem);
             formData.append('valor_pagamento', valor);
             formData.append('forma_pagamento', forma);
+            formData.append('modo', document.getElementById('modoProp').checked ? 'proporcional' : 'antigos');
 
             fetch('mvc/ajax/vendas_fiadas.php', {
                 method: 'POST',
@@ -607,8 +662,8 @@ if ($tenant && $filial) {
                     Swal.fire({
                         icon: 'success',
                         title: 'Pagamento Registrado!',
-                        text: 'O valor foi abatido dos pedidos mais antigos.',
-                        timer: 2500,
+                        text: data.message || 'O valor foi abatido dos pedidos.',
+                        timer: 3500,
                         showConfirmButton: false
                     }).then(() => {
                         location.reload();

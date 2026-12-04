@@ -1,6 +1,6 @@
 /**
  * JavaScript para Sistema Financeiro
- * Divino Lanches
+ * Divino Delivery
  */
 
 class FinancialSystem {
@@ -37,13 +37,7 @@ class FinancialSystem {
     }
 
     initializeComponents() {
-        // Inicializar Select2
-        if (typeof $ !== 'undefined' && $.fn.select2) {
-            $('.form-select').select2({
-                theme: 'bootstrap-5',
-                width: '100%'
-            });
-        }
+        // (Select2 desativado: sem o tema do Bootstrap 5 as caixas ficavam sem borda; os seletores nativos funcionam igual)
 
         // Inicializar tooltips
         if (typeof bootstrap !== 'undefined') {

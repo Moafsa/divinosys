@@ -62,7 +62,14 @@ try {
         'is_logged_in' => $session->isLoggedIn()
     ]));
     
-    $userId = $session->getUserId() ?? 1;
+    // sem login não há tenant: antes caía no tenant 1 / filial 1
+    if (!$session->isLoggedIn()) {
+        http_response_code(401);
+        echo json_encode(['success' => false, 'message' => 'Faça login para continuar.']);
+        exit;
+    }
+
+    $userId = $session->getUserId();
     $tenantId = $session->getTenantId() ?? 1;
     $filialId = $session->getFilialId() ?? 1;
     
@@ -123,7 +130,12 @@ try {
             ];
             $params = [$tenantId, $filialId, $tenantId, $filialId];
             
-            if ($dataInicio && $dataFim) {
+            // Busca pelo número do pedido: procura em qualquer data (ignora o período)
+            $buscaPedido = preg_replace('/\D/', '', (string)($_GET['busca_pedido'] ?? $_POST['busca_pedido'] ?? ''));
+            if ($buscaPedido !== '') {
+                $whereConditions[] = "p.idpedido = ?";
+                $params[] = (int)$buscaPedido;
+            } elseif ($dataInicio && $dataFim) {
                 $whereConditions[] = "p.data BETWEEN ? AND ?";
                 $params[] = $dataInicio;
                 $params[] = $dataFim;
@@ -164,12 +176,14 @@ try {
                     [$pedido['idpedido'], $tenantId, $filialId]
                 );
 
+                // quitado = o que foi baixado na lista de Fiados (recebimentos em lote + pagamentos feitos na tela do pedido + baixas)
                 $fiadoQuitado = $db->fetch(
-                    "SELECT COALESCE(SUM(pf.valor_pago), 0) as total
-                     FROM pagamentos_fiado pf
-                     INNER JOIN vendas_fiadas vf ON vf.id = pf.venda_fiada_id
-                     WHERE vf.pedido_id = ? AND pf.tenant_id = ? AND pf.filial_id = ?",
-                    [$pedido['idpedido'], $tenantId, $filialId]
+                    "SELECT GREATEST(
+                                COALESCE((SELECT SUM(pf.valor_pago) FROM pagamentos_fiado pf INNER JOIN vendas_fiadas vf ON vf.id = pf.venda_fiada_id
+                                          WHERE vf.pedido_id = ? AND pf.tenant_id = ? AND pf.filial_id = ?), 0),
+                                COALESCE((SELECT SUM(vf2.valor_pago) FROM vendas_fiadas vf2 WHERE vf2.pedido_id = ? AND vf2.tenant_id = ?), 0)
+                            ) as total",
+                    [$pedido['idpedido'], $tenantId, $filialId, $pedido['idpedido'], $tenantId]
                 );
 
                 $saldoFiadoReal = max(0, (float)($fiadoOriginal['total'] ?? 0) - (float)($fiadoQuitado['total'] ?? 0));
@@ -221,12 +235,14 @@ try {
                     [$pedido['idpedido'], $tenantId, $filialId]
                 );
                 
+                // quitado = o que foi baixado na lista de Fiados (recebimentos em lote + pagamentos feitos na tela do pedido + baixas)
                 $fiadoQuitado = $db->fetch(
-                    "SELECT COALESCE(SUM(pf.valor_pago), 0) as total
-                     FROM pagamentos_fiado pf
-                     INNER JOIN vendas_fiadas vf ON vf.id = pf.venda_fiada_id
-                     WHERE vf.pedido_id = ? AND pf.tenant_id = ? AND pf.filial_id = ?",
-                    [$pedido['idpedido'], $tenantId, $filialId]
+                    "SELECT GREATEST(
+                                COALESCE((SELECT SUM(pf.valor_pago) FROM pagamentos_fiado pf INNER JOIN vendas_fiadas vf ON vf.id = pf.venda_fiada_id
+                                          WHERE vf.pedido_id = ? AND pf.tenant_id = ? AND pf.filial_id = ?), 0),
+                                COALESCE((SELECT SUM(vf2.valor_pago) FROM vendas_fiadas vf2 WHERE vf2.pedido_id = ? AND vf2.tenant_id = ?), 0)
+                            ) as total",
+                    [$pedido['idpedido'], $tenantId, $filialId, $pedido['idpedido'], $tenantId]
                 );
                 
                 $saldoFiadoReal = max(0, (float)($fiadoOriginal['total'] ?? 0) - (float)($fiadoQuitado['total'] ?? 0));
@@ -399,6 +415,40 @@ try {
                     [$pedidoId, $tenantId, $filialId]
                 );
                 
+                // Dá baixa também na lista de Fiados (vendas_fiadas): antes o pedido ficava pago aqui e "pendente" lá,
+                // e depois o recebimento em lote cobrava de novo. O dinheiro já entrou por este pagamento (pagamentos_pedido),
+                // então não cria outro recebimento em pagamentos_fiado.
+                if (!in_array(strtoupper($formaPagamento), ['FIADO', 'DESCONTO'], true)) {
+                    $vendaFiada = $db->fetch(
+                        "SELECT id, cliente_id, valor_total, COALESCE(valor_pago, 0) AS valor_pago FROM vendas_fiadas
+                         WHERE pedido_id = ? AND tenant_id = ? AND status IN ('pendente', 'vencido') FOR UPDATE",
+                        [$pedidoId, $tenantId]
+                    );
+                    if ($vendaFiada) {
+                        $aplicado = min((float)$valorPago, (float)$vendaFiada['valor_total'] - (float)$vendaFiada['valor_pago']);
+                        if ($aplicado > 0) {
+                            $novoPagoFiado = (float)$vendaFiada['valor_pago'] + $aplicado;
+                            $db->update(
+                                'vendas_fiadas',
+                                [
+                                    'valor_pago' => $novoPagoFiado,
+                                    'status' => ((float)$vendaFiada['valor_total'] - $novoPagoFiado) <= 0.01 ? 'pago' : 'pendente',
+                                    'updated_at' => date('Y-m-d H:i:s')
+                                ],
+                                'id = ? AND tenant_id = ?',
+                                [$vendaFiada['id'], $tenantId]
+                            );
+                            // o saldo do cliente (usado na tela de Fiados) é a soma do que ainda falta nos pedidos dele
+                            $db->query(
+                                "UPDATE clientes_fiado SET saldo_devedor = COALESCE((SELECT SUM(valor_total - COALESCE(valor_pago, 0)) FROM vendas_fiadas
+                                        WHERE cliente_id = clientes_fiado.id AND status <> 'pago'), 0), updated_at = NOW()
+                                  WHERE id = ? AND tenant_id = ?",
+                                [$vendaFiada['cliente_id'], $tenantId]
+                            );
+                        }
+                    }
+                }
+
                 // Se totalmente quitado, liberar mesa se necessário
                 $mesaLiberada = false;
                 if ($novoStatusPagamento === 'quitado') {

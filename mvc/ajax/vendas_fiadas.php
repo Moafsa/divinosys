@@ -46,7 +46,7 @@ try {
             break;
             
         case 'registrar_pagamento':
-            registrarPagamento($pdo, $tenantId);
+            registrarPagamento($pdo, $tenantId, $filialId);
             break;
             
         case 'listar_vendas_pendentes_cliente':
@@ -227,14 +227,14 @@ function criarVendaFiada($pdo, $tenantId, $filialId) {
         // Registrar movimentação financeira
         $sqlMovimentacao = "
             INSERT INTO movimentacoes_financeiras (
-                tenant_id, filial_id, tipo, categoria_id, descricao,
-                valor, data_movimentacao, referencia_id, created_at
-            ) VALUES (?, ?, 'entrada', 1, ?, ?, NOW(), ?, NOW())
+                tenant_id, filial_id, tipo, categoria_id, conta_id, descricao,
+                valor, data_movimentacao, created_at
+            ) VALUES (?, ?, 'entrada', 1, 1, ?, ?, NOW(), NOW())
         ";
-        
+
         $descricao = "Venda fiada - Cliente ID: $clienteId";
         $stmt = $pdo->prepare($sqlMovimentacao);
-        $stmt->execute([$tenantId, $filialId, $descricao, $valorFinal, $vendaId]);
+        $stmt->execute([$tenantId, $filialId, $descricao, $valorFinal]);
         
         $pdo->commit();
         echo json_encode(['success' => true, 'message' => 'Venda fiada criada com sucesso', 'venda_id' => $vendaId]);
@@ -340,7 +340,7 @@ function obterDetalhesCompletos($pdo, $tenantId) {
     echo json_encode(['success' => true, 'html' => $html]);
 }
 
-function registrarPagamento($pdo, $tenantId) {
+function registrarPagamento($pdo, $tenantId, $filialId) {
     $vendaId = $_POST['venda_id'] ?? '';
     $valorPagamento = floatval($_POST['valor_pagamento'] ?? 0);
     $formaPagamento = $_POST['forma_pagamento'] ?? '';
@@ -397,14 +397,14 @@ function registrarPagamento($pdo, $tenantId) {
         // Registrar movimentação financeira
         $sqlMovimentacao = "
             INSERT INTO movimentacoes_financeiras (
-                tenant_id, filial_id, tipo, categoria_id, descricao,
-                valor, data_movimentacao, referencia_id, created_at
-            ) VALUES (?, ?, 'entrada', 2, ?, ?, NOW(), ?, NOW())
+                tenant_id, filial_id, tipo, categoria_id, conta_id, descricao,
+                valor, data_movimentacao, created_at
+            ) VALUES (?, ?, 'entrada', 2, 1, ?, ?, NOW(), NOW())
         ";
-        
+
         $descricao = "Pagamento fiado - Venda ID: $vendaId - $formaPagamento";
         $stmt = $pdo->prepare($sqlMovimentacao);
-        $stmt->execute([$tenantId, $filialId, $descricao, $valorPagamento, $vendaId]);
+        $stmt->execute([$tenantId, $filialId, $descricao, $valorPagamento]);
         
         $pdo->commit();
         echo json_encode(['success' => true, 'message' => 'Pagamento registrado com sucesso']);
@@ -581,7 +581,7 @@ function listarVendasPendentesCliente($pdo, $tenantId, $filialId) {
               AND p.tenant_id = ?
               AND p.filial_id = ?
               AND p.saldo_devedor > 0
-            ORDER BY p.created_at ASC
+            ORDER BY COALESCE(p.created_at, p.data::timestamp) ASC, p.idpedido ASC
         ";
         $stmt = $pdo->prepare($sql);
         $stmt->execute([$clienteId, $tenantId, $filialId]);
@@ -589,7 +589,8 @@ function listarVendasPendentesCliente($pdo, $tenantId, $filialId) {
         $sql = "
             SELECT 
                 id,
-                created_at as data_venda,
+                pedido_id,
+                COALESCE((SELECT COALESCE(pp.created_at, pp.data::timestamp) FROM pedido pp WHERE pp.idpedido = vendas_fiadas.pedido_id), vendas_fiadas.data_vencimento::timestamp, vendas_fiadas.created_at) as data_venda,
                 valor_total,
                 COALESCE(valor_pago, 0) as valor_pago,
                 (valor_total - COALESCE(valor_pago, 0)) as saldo_devedor,
@@ -599,7 +600,8 @@ function listarVendasPendentesCliente($pdo, $tenantId, $filialId) {
               AND tenant_id = ?
               AND status IN ('pendente', 'vencido')
               AND (valor_total - COALESCE(valor_pago, 0)) > 0.01
-            ORDER BY created_at ASC
+              AND NOT (COALESCE((SELECT SUM(pf.valor_pago) FROM pagamentos_pedido pf WHERE pf.pedido_id = vendas_fiadas.pedido_id AND pf.tenant_id = vendas_fiadas.tenant_id AND UPPER(pf.forma_pagamento) NOT IN ('FIADO', 'DESCONTO') AND pf.descricao ILIKE 'Pagamento de pedido fiado%'), 0) >= vendas_fiadas.valor_total - 0.01 OR EXISTS (SELECT 1 FROM pedido pq WHERE pq.idpedido = vendas_fiadas.pedido_id AND pq.valor_total > 0 AND (SELECT COALESCE(SUM(pp.valor_pago), 0) FROM pagamentos_pedido pp WHERE pp.pedido_id = vendas_fiadas.pedido_id AND pp.tenant_id = vendas_fiadas.tenant_id AND UPPER(pp.forma_pagamento) NOT IN ('FIADO', 'DESCONTO')) + COALESCE((SELECT SUM(da.valor_desconto) FROM descontos_aplicados da WHERE da.pedido_id = pq.idpedido AND da.tenant_id = vendas_fiadas.tenant_id), 0) >= pq.valor_total - 0.01))
+            ORDER BY data_venda ASC, id ASC
         ";
         $stmt = $pdo->prepare($sql);
         $stmt->execute([$clienteId, $tenantId]);
@@ -634,7 +636,7 @@ function pagamentoLoteCliente($pdo, $tenantId, $filialId) {
                 FROM pedido 
                 WHERE usuario_global_id = ? AND tenant_id = ? AND filial_id = ?
                   AND saldo_devedor > 0.01
-                ORDER BY created_at ASC FOR UPDATE
+                ORDER BY COALESCE(created_at, data::timestamp) ASC, idpedido ASC FOR UPDATE
             ";
             $stmt = $pdo->prepare($sqlVendas);
             $stmt->execute([$clienteId, $tenantId, $filialId]);
@@ -645,31 +647,61 @@ function pagamentoLoteCliente($pdo, $tenantId, $filialId) {
                     id,
                     valor_total,
                     COALESCE(valor_pago, 0) as valor_pago,
-                    (valor_total - COALESCE(valor_pago, 0)) as saldo_devedor
+                    (valor_total - COALESCE(valor_pago, 0)) as saldo_devedor,
+                    status,
+                    CASE WHEN (COALESCE((SELECT SUM(pf.valor_pago) FROM pagamentos_pedido pf WHERE pf.pedido_id = vendas_fiadas.pedido_id AND pf.tenant_id = vendas_fiadas.tenant_id AND UPPER(pf.forma_pagamento) NOT IN ('FIADO', 'DESCONTO') AND pf.descricao ILIKE 'Pagamento de pedido fiado%'), 0) >= vendas_fiadas.valor_total - 0.01 OR EXISTS (SELECT 1 FROM pedido pq WHERE pq.idpedido = vendas_fiadas.pedido_id AND pq.valor_total > 0 AND (SELECT COALESCE(SUM(pp.valor_pago), 0) FROM pagamentos_pedido pp WHERE pp.pedido_id = vendas_fiadas.pedido_id AND pp.tenant_id = vendas_fiadas.tenant_id AND UPPER(pp.forma_pagamento) NOT IN ('FIADO', 'DESCONTO')) + COALESCE((SELECT SUM(da.valor_desconto) FROM descontos_aplicados da WHERE da.pedido_id = pq.idpedido AND da.tenant_id = vendas_fiadas.tenant_id), 0) >= pq.valor_total - 0.01)) THEN 1 ELSE 0 END AS ja_quitado_no_pedido
                 FROM vendas_fiadas 
                 WHERE cliente_id = ? AND tenant_id = ? AND status IN ('pendente', 'vencido')
                   AND (valor_total - COALESCE(valor_pago, 0)) > 0.01
-                ORDER BY created_at ASC FOR UPDATE
+                ORDER BY COALESCE((SELECT COALESCE(pp.created_at, pp.data::timestamp) FROM pedido pp WHERE pp.idpedido = vendas_fiadas.pedido_id), vendas_fiadas.data_vencimento::timestamp, vendas_fiadas.created_at) ASC, id ASC FOR UPDATE
             ";
             $stmt = $pdo->prepare($sqlVendas);
             $stmt->execute([$clienteId, $tenantId]);
         }
         $vendas = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        
-        $valorRestante = $valorPagamento;
-        
-        foreach ($vendas as $venda) {
-            if ($valorRestante <= 0) break;
-            
-            $saldoAtual = floatval($venda['saldo_devedor']);
-            $valorPagarNestaVenda = min($valorRestante, $saldoAtual);
-            
+
+        // Pedidos que já foram pagos na tela do pedido (PIX, dinheiro...) mas continuavam "pendentes" aqui: não são dívida.
+        // Dá baixa neles (sem registrar recebimento, o dinheiro já entrou pelo pedido) e não aplica o valor recebido neles.
+        if ($origem !== 'pedido') {
+            $abertas = [];
+            foreach ($vendas as $v) {
+                if ((int)($v['ja_quitado_no_pedido'] ?? 0) === 1) {
+                    $stmtJa = $pdo->prepare("UPDATE vendas_fiadas SET valor_pago = valor_total, status = 'pago', observacoes = TRIM(COALESCE(observacoes, '') || ' [Já pago na tela do pedido - baixa automática ' || to_char(NOW(), 'DD/MM/YYYY') || ']'), updated_at = NOW() WHERE id = ? AND tenant_id = ?");
+                    $stmtJa->execute([$v['id'], $tenantId]);
+                } else {
+                    $abertas[] = $v;
+                }
+            }
+            $vendas = $abertas;
+        }
+
+        // modo: "antigos" quita os pedidos mais antigos primeiro; "proporcional" divide o valor entre todos, na proporção do saldo de cada um
+        $modo = (($_POST['modo'] ?? 'antigos') === 'proporcional') ? 'proporcional' : 'antigos';
+        $totalAberto = 0.0;
+        foreach ($vendas as $v) {
+            $totalAberto += floatval($v['saldo_devedor']);
+        }
+        $totalAberto = round($totalAberto, 2);
+        if (!$vendas || $totalAberto <= 0.01) {
+            throw new Exception('Este cliente não tem pedidos em aberto para receber.');
+        }
+        if ($valorPagamento > $totalAberto + 0.009) {
+            throw new Exception('O valor informado (R$ ' . number_format($valorPagamento, 2, ',', '.') . ') é maior que o total em aberto (R$ ' . number_format($totalAberto, 2, ',', '.') . ').');
+        }
+        $alocacao = alocarPagamentoFiado($vendas, $valorPagamento, $modo);
+        $totalAplicado = 0.0;
+
+        foreach ($vendas as $indice => $venda) {
+            $valorPagarNestaVenda = $alocacao[$indice] ?? 0.0;
+            if ($valorPagarNestaVenda <= 0) continue;
+            $totalAplicado += $valorPagarNestaVenda;
+
             if ($origem === 'pedido') {
                 $sqlPagamento = "
                     INSERT INTO pagamentos_pedido (
-                        pedido_id, valor_pago, forma_pagamento, data_pagamento,
+                        pedido_id, valor_pago, forma_pagamento,
                         descricao, tenant_id, filial_id, created_at, usuario_id, usuario_global_id
-                    ) VALUES (?, ?, ?, NOW(), 'Pagamento Fiado em Lote', ?, ?, NOW(), ?, ?)
+                    ) VALUES (?, ?, ?, 'Pagamento Fiado em Lote', ?, ?, NOW(), ?, ?)
                 ";
                 $stmtPagamento = $pdo->prepare($sqlPagamento);
                 $stmtPagamento->execute([$venda['id'], $valorPagarNestaVenda, $formaPagamento, $tenantId, $filialId, $_SESSION['user_id'] ?? 1, $clienteId]);
@@ -699,7 +731,7 @@ function pagamentoLoteCliente($pdo, $tenantId, $filialId) {
                 // Atualizar venda fiada
                 $novoValorPago = floatval($venda['valor_pago']) + $valorPagarNestaVenda;
                 $novoSaldoDevedor = floatval($venda['valor_total']) - $novoValorPago;
-                $novoStatus = $novoSaldoDevedor <= 0.01 ? 'pago' : 'pendente';
+                $novoStatus = $novoSaldoDevedor <= 0.01 ? 'pago' : ($venda['status'] ?? 'pendente');
                 
                 $sqlUpdateVenda = "
                     UPDATE vendas_fiadas 
@@ -709,34 +741,42 @@ function pagamentoLoteCliente($pdo, $tenantId, $filialId) {
                 $stmtUpdateVenda = $pdo->prepare($sqlUpdateVenda);
                 $stmtUpdateVenda->execute([$novoValorPago, $novoStatus, $venda['id']]);
             }
-            
-            // Registrar movimentação financeira
-            $sqlMovimentacao = "
-                INSERT INTO movimentacoes_financeiras (
-                    tenant_id, filial_id, tipo, categoria_id, descricao,
-                    valor, data_movimentacao, referencia_id, created_at
-                ) VALUES (?, ?, 'entrada', 2, ?, ?, NOW(), ?, NOW())
-            ";
-            $descricao = "Pagamento fiado lote - Venda ID: {$venda['id']} - $formaPagamento";
-            $stmtMov = $pdo->prepare($sqlMovimentacao);
-            $stmtMov->execute([$tenantId, $filialId, $descricao, $valorPagarNestaVenda, $venda['id']]);
-            
-            $valorRestante -= $valorPagarNestaVenda;
         }
+
+        // Uma movimentação financeira para o recebimento inteiro
+        $sqlMovimentacao = "
+            INSERT INTO movimentacoes_financeiras (
+                tenant_id, filial_id, tipo, categoria_id, conta_id, descricao,
+                valor, data_movimentacao, created_at
+            ) VALUES (?, ?, 'entrada', 2, 1, ?, ?, NOW(), NOW())
+        ";
+        $descricao = "Recebimento de fiado (" . ($modo === 'proporcional' ? 'rateio proporcional' : 'mais antigos primeiro') . ") - Cliente ID: {$clienteId} - $formaPagamento";
+        $pdo->prepare($sqlMovimentacao)->execute([$tenantId, $filialId, $descricao, $totalAplicado]);
         
         // Atualizar saldo total do cliente fiado apenas se for origem de fiado
         if ($origem !== 'pedido') {
             $sqlUpdateCliente = "
                 UPDATE clientes_fiado 
-                SET saldo_devedor = GREATEST(0, saldo_devedor - ?) 
+                SET saldo_devedor = COALESCE((SELECT SUM(valor_total - COALESCE(valor_pago, 0)) FROM vendas_fiadas
+                        WHERE cliente_id = clientes_fiado.id AND status <> 'pago'), 0), updated_at = NOW()
                 WHERE id = ? AND tenant_id = ?
             ";
+            // recalcula em vez de subtrair: cobre também os pedidos baixados por já estarem pagos
             $stmtUpdateCliente = $pdo->prepare($sqlUpdateCliente);
-            $stmtUpdateCliente->execute([$valorPagamento, $clienteId, $tenantId]);
+            $stmtUpdateCliente->execute([$clienteId, $tenantId]);
         }
         
         $pdo->commit();
-        echo json_encode(['success' => true, 'message' => 'Pagamento registrado com sucesso e abatido dos pedidos em aberto.']);
+        $quitados = 0; $parciais = 0;
+        foreach ($vendas as $indice => $venda) {
+            $aplicado = $alocacao[$indice] ?? 0.0;
+            if ($aplicado <= 0) continue;
+            if ($aplicado >= floatval($venda['saldo_devedor']) - 0.005) $quitados++; else $parciais++;
+        }
+        $partes = [];
+        if ($quitados) $partes[] = $quitados . ($quitados === 1 ? ' pedido quitado' : ' pedidos quitados');
+        if ($parciais) $partes[] = $parciais . ($parciais === 1 ? ' pedido abatido em parte' : ' pedidos abatidos em parte');
+        echo json_encode(['success' => true, 'message' => 'Recebimento de R$ ' . number_format($totalAplicado, 2, ',', '.') . ' registrado: ' . implode(' e ', $partes) . '.', 'quitados' => $quitados, 'parciais' => $parciais]);
         
     } catch (Exception $e) {
         $pdo->rollBack();
@@ -744,4 +784,38 @@ function pagamentoLoteCliente($pdo, $tenantId, $filialId) {
         echo json_encode(['success' => false, 'message' => 'Erro ao processar pagamento: ' . $e->getMessage()]);
     }
 }
-?>
+
+/** Divide o valor recebido entre os pedidos em aberto (em centavos, sem sobra nem falta). */
+function alocarPagamentoFiado(array $vendas, float $valor, string $modo): array {
+    $centavos = (int) round($valor * 100);
+    $saldos = [];
+    foreach ($vendas as $i => $v) {
+        $saldos[$i] = max(0, (int) round(floatval($v['saldo_devedor']) * 100));
+    }
+    $total = array_sum($saldos);
+    $aloc = array_fill_keys(array_keys($saldos), 0);
+    if ($modo === 'proporcional' && $total > 0) {
+        $distribuido = 0;
+        foreach ($saldos as $i => $saldo) {
+            $aloc[$i] = intdiv($centavos * $saldo, $total);
+            $distribuido += $aloc[$i];
+        }
+        $resto = $centavos - $distribuido;      // centavos que sobraram da divisão: vão para os mais antigos
+        foreach ($saldos as $i => $saldo) {
+            if ($resto <= 0) break;
+            $cabe = $saldo - $aloc[$i];
+            $add = min($resto, $cabe);
+            $aloc[$i] += $add;
+            $resto -= $add;
+        }
+    } else {
+        $resto = $centavos;
+        foreach ($saldos as $i => $saldo) {
+            if ($resto <= 0) break;
+            $add = min($resto, $saldo);
+            $aloc[$i] = $add;
+            $resto -= $add;
+        }
+    }
+    return array_map(fn($c) => $c / 100, $aloc);
+}

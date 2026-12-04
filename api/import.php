@@ -1,29 +1,10 @@
 <?php
 // Import API endpoints
-require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/_contexto.php'; // login + $pdo, $tenantId e $filialId vindos da sessão
 
 header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type');
-
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    exit(0);
-}
 
 try {
-    // Initialize database connection
-    $pdo = new PDO(
-        "pgsql:host=" . DB_HOST . ";port=" . DB_PORT . ";dbname=" . DB_NAME,
-        DB_USER,
-        DB_PASS,
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-    );
-    
-    // Get tenant and filial from session or use defaults
-    $tenantId = 1; // Default tenant
-    $filialId = 1;  // Default filial
-    
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         throw new Exception('Only POST method allowed');
     }
@@ -528,6 +509,16 @@ function importFinancial($pdo, $filePath, $tenantId, $filialId) {
             if (empty($descricao) || $valor <= 0) {
                 throw new Exception("Description and value are required");
             }
+
+            // receita ou despesa (aceita também "entrada"/"saida"); sem isso o banco assumiria "receita"
+            $tipoNorm = strtolower(trim((string)$tipo));
+            if (in_array($tipoNorm, ['receita', 'entrada'], true)) {
+                $tipoLancamento = 'receita';
+            } elseif (in_array($tipoNorm, ['despesa', 'saida', 'saída'], true)) {
+                $tipoLancamento = 'despesa';
+            } else {
+                throw new Exception("Tipo invalido (use receita ou despesa): " . $tipo);
+            }
             
             // Find category
             $categoriaId = null;
@@ -576,13 +567,13 @@ function importFinancial($pdo, $filePath, $tenantId, $filialId) {
                 // Update existing entry
                 $stmt = $pdo->prepare(
                     "UPDATE lancamentos_financeiros SET 
-                        tipo = ?, categoria_id = ?, conta_id = ?, valor = ?, data_vencimento = ?, 
+                        tipo = ?, tipo_lancamento = ?, categoria_id = ?, conta_id = ?, valor = ?, data_vencimento = ?, 
                         data_pagamento = ?, descricao = ?, observacoes = ?, forma_pagamento = ?, 
                         status = ?, usuario_id = ?
                      WHERE id = ? AND tenant_id = ?" . 
                     ($filialId ? " AND filial_id = ?" : "")
                 );
-                $params = [$tipo, $categoriaId, $contaId, $valor, $dataVencimento, $dataPagamento, 
+                $params = [$tipo, $tipoLancamento, $categoriaId, $contaId, $valor, $dataVencimento, $dataPagamento, 
                            $descricao, $observacoes, $formaPagamento, $status, $usuarioId, 
                            $lancamentoId, $tenantId];
                 if ($filialId) $params[] = $filialId;
@@ -590,13 +581,13 @@ function importFinancial($pdo, $filePath, $tenantId, $filialId) {
             } else {
                 // Create new entry
                 $stmt = $pdo->prepare(
-                    "INSERT INTO lancamentos_financeiros (tipo, categoria_id, conta_id, valor, data_vencimento, 
+                    "INSERT INTO lancamentos_financeiros (tipo, tipo_lancamento, categoria_id, conta_id, valor, data_vencimento, 
                                                         data_pagamento, descricao, observacoes, forma_pagamento, 
                                                         status, usuario_id, tenant_id" . 
                     ($filialId ? ", filial_id" : "") . ") 
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?" . ($filialId ? ", ?" : "") . ")"
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?" . ($filialId ? ", ?" : "") . ")"
                 );
-                $params = [$tipo, $categoriaId, $contaId, $valor, $dataVencimento, $dataPagamento, 
+                $params = [$tipo, $tipoLancamento, $categoriaId, $contaId, $valor, $dataVencimento, $dataPagamento, 
                            $descricao, $observacoes, $formaPagamento, $status, $usuarioId, $tenantId];
                 if ($filialId) $params[] = $filialId;
                 $stmt->execute($params);
