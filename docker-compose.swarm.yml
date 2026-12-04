@@ -18,6 +18,10 @@ services:
       - APP_ENV=production
       - APP_DEBUG=false
       - APP_URL=https://divsys.conext.click
+      - APP_PUBLIC_URL=https://divsys.conext.click
+      # GolPay: chave de 32+ caracteres aleatórios, guarda as chaves de integração criptografadas
+      - GOLPAY_ENCRYPTION_KEY=${GOLPAY_ENCRYPTION_KEY}
+      - GOLPAY_API_URL=${GOLPAY_API_URL:-https://api.golpay.app}
       - APP_NAME="Divino Delivery"
       - APP_VERSION="2.0"
 

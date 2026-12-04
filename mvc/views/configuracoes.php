@@ -854,6 +854,43 @@ if ($tenant && $filial) {
                     </div>
                 </div>
 
+                <!-- Integração GolPay (PIX + FGOL, cashback automático) -->
+                <div class="config-card" id="golpay-card">
+                    <h5 class="mb-3"><i class="fas fa-qrcode me-2"></i>GolPay — pagamento com cashback</h5>
+                    <p class="text-muted mb-3">Receba por PIX/FGOL via QR Code no fechamento do pedido. O cliente ganha cashback automático e o pedido é baixado sozinho quando o pagamento cai. Gere a chave de integração no painel GolPay (Configurações &gt; Integrações).</p>
+                    <div class="row align-items-end">
+                        <div class="col-md-7 mb-3">
+                            <label class="form-label">Chave de integração GolPay</label>
+                            <input type="password" class="form-control" id="golpay-api-key" autocomplete="off" placeholder="Cole a chave gerada no GolPay">
+                            <small class="text-muted" id="golpay-status">Verificando...</small>
+                        </div>
+                        <div class="col-md-5 mb-3">
+                            <button class="btn btn-success" onclick="golpaySalvar()"><i class="fas fa-link me-2"></i>Conectar</button>
+                            <button class="btn btn-outline-secondary" onclick="golpayDesativar()">Desativar</button>
+                        </div>
+                    </div>
+                </div>
+                <script>
+                (function () {
+                    const url = 'mvc/ajax/golpay.php';
+                    const st = document.getElementById('golpay-status');
+                    fetch(url + '?action=getConfig').then(r => r.json()).then(d => {
+                        st.textContent = d.configured && d.config.ativo ? 'Conectado a ' + (d.config.establishment_name || 'GolPay') : 'Não conectado.';
+                    }).catch(() => { st.textContent = ''; });
+                    window.golpaySalvar = async function () {
+                        const fd = new FormData();
+                        fd.append('api_key', document.getElementById('golpay-api-key').value);
+                        const d = await fetch(url + '?action=saveConfig', { method: 'POST', body: fd }).then(r => r.json());
+                        if (d.success) { document.getElementById('golpay-api-key').value = ''; st.textContent = 'Conectado a ' + (d.establishment || 'GolPay') + (d.webhook ? ' (baixa automática ativa)' : ' (baixa por consulta; defina APP_PUBLIC_URL https para baixa instantânea)'); }
+                        else st.textContent = 'Erro: ' + d.error;
+                    };
+                    window.golpayDesativar = async function () {
+                        const d = await fetch(url + '?action=disable', { method: 'POST' }).then(r => r.json());
+                        st.textContent = d.success ? 'Desativado.' : 'Erro: ' + d.error;
+                    };
+                })();
+                </script>
+
                 <!-- Configurações Asaas -->
                 <div class="config-card">
                     <h5 class="mb-3">

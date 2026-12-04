@@ -1,0 +1,110 @@
+<?php
+/**
+ * AJAX da integração GolPay: configuração, teste, criar cobrança (QR) e status.
+ * Ao confirmar o pagamento, o pedido é finalizado (forma_pagamento = 'GolPay').
+ */
+ob_start();
+error_reporting(E_ALL);
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+if (session_status() === PHP_SESSION_NONE) session_start();
+header('Content-Type: application/json; charset=utf-8');
+
+require_once __DIR__ . '/../../system/Config.php';
+require_once __DIR__ . '/../../system/Database.php';
+require_once __DIR__ . '/../../system/Session.php';
+require_once __DIR__ . '/../model/GolPayClient.php';
+require_once __DIR__ . '/../model/GolPayPedido.php';
+
+function out($data, int $code = 200) { ob_clean(); http_response_code($code); echo json_encode($data); exit; }
+
+try {
+    $session = \System\Session::getInstance();
+    $db = \System\Database::getInstance();
+    if (!$session->isLoggedIn()) out(['success' => false, 'error' => 'Não autenticado'], 401);
+    $tenantId = $session->getTenantId();
+    $filialId = $session->getFilialId();
+    if ($filialId === null) {
+        $f = $db->fetch("SELECT id FROM filiais WHERE tenant_id = ? LIMIT 1", [$tenantId]);
+        $filialId = $f ? $f['id'] : null;
+    }
+    if (!$tenantId || !$filialId) out(['success' => false, 'error' => 'Tenant/filial não encontrados'], 400);
+
+    $action = $_GET['action'] ?? '';
+    $baseUrlDefault = getenv('GOLPAY_API_URL') ?: 'https://api.golpay.app';
+
+    switch ($action) {
+        case 'getConfig': {
+            $row = $db->fetch("SELECT establishment_name, base_url, ativo FROM golpay_config WHERE tenant_id = ? AND filial_id = ?", [$tenantId, $filialId]);
+            out(['success' => true, 'configured' => (bool) $row, 'config' => $row]);
+        }
+        case 'saveConfig': {
+            // Só admin altera a chave de pagamento.
+            if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores podem configurar o GolPay'], 403);
+            $apiKey = trim($_POST['api_key'] ?? '');
+            if ($apiKey === '') out(['success' => false, 'error' => 'Informe a chave de integração do GolPay'], 400);
+            $client = new GolPayClient($apiKey, $baseUrlDefault);
+            $me = $client->me(); // valida a chave
+            // Webhook (opcional mas recomendado): recebe o pagamento na hora.
+            $publicUrl = getenv('APP_PUBLIC_URL') ?: '';
+            $secretEnc = null;
+            if ($publicUrl && str_starts_with($publicUrl, 'https://')) {
+                $wh = $client->setWebhook(rtrim($publicUrl, '/') . '/webhook/golpay.php?t=' . (int) $tenantId . '&f=' . (int) $filialId);
+                $secretEnc = GolPayClient::encrypt($wh['secret']);
+            }
+            $db->query(
+                "INSERT INTO golpay_config (tenant_id, filial_id, api_key_enc, webhook_secret_enc, base_url, establishment_name, ativo, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, TRUE, NOW())
+                 ON CONFLICT (tenant_id, filial_id) DO UPDATE SET api_key_enc = EXCLUDED.api_key_enc, webhook_secret_enc = EXCLUDED.webhook_secret_enc,
+                   base_url = EXCLUDED.base_url, establishment_name = EXCLUDED.establishment_name, ativo = TRUE, updated_at = NOW()",
+                [$tenantId, $filialId, GolPayClient::encrypt($apiKey), $secretEnc, $baseUrlDefault, $me['name'] ?? null]
+            );
+            out(['success' => true, 'establishment' => $me['name'] ?? null, 'cashbackPercent' => $me['cashbackPercent'] ?? null, 'webhook' => $secretEnc !== null]);
+        }
+        case 'disable': {
+            if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores'], 403);
+            $db->query("UPDATE golpay_config SET ativo = FALSE, updated_at = NOW() WHERE tenant_id = ? AND filial_id = ?", [$tenantId, $filialId]);
+            out(['success' => true]);
+        }
+        case 'createCharge': {
+            $pedidoId = (int) ($_POST['pedido_id'] ?? 0);
+            $client = GolPayClient::forTenant($db, $tenantId, $filialId);
+            if (!$client) out(['success' => false, 'error' => 'GolPay não configurado para esta filial'], 400);
+            $pedido = $db->fetch("SELECT idpedido, valor_total, valor_pago, status FROM pedido WHERE idpedido = ? AND tenant_id = ? AND filial_id = ?", [$pedidoId, $tenantId, $filialId]);
+            if (!$pedido) out(['success' => false, 'error' => 'Pedido não encontrado'], 404);
+            if ($pedido['status'] === 'Finalizado') out(['success' => false, 'error' => 'Pedido já finalizado'], 400);
+            // Valor vem SEMPRE do banco (nunca do navegador): saldo devedor do pedido.
+            $valor = round((float) $pedido['valor_total'] - (float) ($pedido['valor_pago'] ?? 0), 2);
+            if ($valor <= 0) out(['success' => false, 'error' => 'Pedido sem saldo a cobrar'], 400);
+            $ext = "dv-{$tenantId}-{$filialId}-{$pedidoId}";
+            $charge = $client->createCharge($ext, $valor);
+            $db->query(
+                "INSERT INTO golpay_cobrancas (tenant_id, filial_id, pedido_id, external_order_id, golpay_charge_id, valor, status)
+                 VALUES (?, ?, ?, ?, ?, ?, 'AWAITING_SCAN')
+                 ON CONFLICT (external_order_id) DO UPDATE SET golpay_charge_id = EXCLUDED.golpay_charge_id, valor = EXCLUDED.valor, status = 'AWAITING_SCAN', updated_at = NOW()",
+                [$tenantId, $filialId, $pedidoId, $ext, $charge['id'] ?? null, $valor]
+            );
+            out(['success' => true, 'externalOrderId' => $ext, 'valor' => $valor, 'qrPngBase64' => $charge['qrPngBase64'] ?? null, 'expiresAt' => $charge['expiresAt'] ?? null]);
+        }
+        case 'status': {
+            $ext = $_GET['external_order_id'] ?? '';
+            $cob = $db->fetch("SELECT * FROM golpay_cobrancas WHERE external_order_id = ? AND tenant_id = ? AND filial_id = ?", [$ext, $tenantId, $filialId]);
+            if (!$cob) out(['success' => false, 'error' => 'Cobrança não encontrada'], 404);
+            if ($cob['status'] === 'PAID') out(['success' => true, 'status' => 'PAID']);
+            $client = GolPayClient::forTenant($db, $tenantId, $filialId);
+            if (!$client) out(['success' => false, 'error' => 'GolPay não configurado'], 400);
+            $st = $client->chargeStatus($ext);
+            $status = $st['status'] ?? 'UNKNOWN';
+            if ($status === 'PAID') GolPayPedido::marcarPago($db, $tenantId, $filialId, $ext);
+            elseif (in_array($status, ['EXPIRED', 'CANCELLED'], true)) {
+                $db->query("UPDATE golpay_cobrancas SET status = ?, updated_at = NOW() WHERE external_order_id = ?", [$status, $ext]);
+            }
+            out(['success' => true, 'status' => $status, 'cashbackAmount' => $st['cashbackAmount'] ?? null]);
+        }
+        default:
+            out(['success' => false, 'error' => 'Ação inválida'], 400);
+    }
+} catch (\Throwable $e) {
+    error_log('GolPay AJAX: ' . $e->getMessage());
+    out(['success' => false, 'error' => $e->getMessage()], 500);
+}

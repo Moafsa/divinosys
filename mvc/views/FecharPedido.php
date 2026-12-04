@@ -345,6 +345,14 @@ if ($tenant && $filial && $pedido['idmesa']) {
                                     <i class="fas fa-receipt"></i> Emitir NFC-e
                                 </button>
                             </div>
+                            <?php $golpayAtivo = $db->fetch("SELECT 1 AS ok FROM golpay_config WHERE tenant_id = ? AND filial_id = ? AND ativo = TRUE", [$session->getTenantId(), $filial['id'] ?? 0]); ?>
+                            <?php if ($golpayAtivo): ?>
+                            <div class="col-md-12 mt-2">
+                                <button class="btn btn-primary btn-lg w-100" onclick="golpayCobrar(<?= (int)$pedido['idpedido'] ?>)">
+                                    <i class="fas fa-qrcode"></i> Cobrar com GolPay (PIX/FGOL + cashback)
+                                </button>
+                            </div>
+                            <?php endif; ?>
                         </div>
                         <?php else: ?>
                         <div class="alert alert-success d-flex align-items-center justify-content-between">
@@ -2151,5 +2159,30 @@ if ($tenant && $filial && $pedido['idmesa']) {
     });
 })();
 </script>
+    <script>
+    // GolPay: mostra o QR, acompanha o pagamento e recarrega quando o pedido é baixado.
+    async function golpayCobrar(pedidoId) {
+        const fd = new FormData(); fd.append('pedido_id', pedidoId);
+        const d = await fetch('mvc/ajax/golpay.php?action=createCharge', { method: 'POST', body: fd }).then(r => r.json());
+        if (!d.success) { Swal.fire('GolPay', d.error || 'Falha ao gerar cobrança', 'error'); return; }
+        let ativo = true;
+        Swal.fire({
+            title: 'Cliente: escaneie no app GolPay',
+            html: '<img src="' + d.qrPngBase64 + '" style="width:260px;max-width:100%"><p class="mt-2">Total: <strong>R$ ' + Number(d.valor).toFixed(2).replace('.', ',') + '</strong></p><p class="text-muted" id="golpay-msg">Aguardando pagamento...</p>',
+            showConfirmButton: false, showCancelButton: true, cancelButtonText: 'Fechar', allowOutsideClick: false,
+            willClose: () => { ativo = false; }
+        });
+        const tick = async () => {
+            if (!ativo) return;
+            try {
+                const s = await fetch('mvc/ajax/golpay.php?action=status&external_order_id=' + encodeURIComponent(d.externalOrderId)).then(r => r.json());
+                if (s.status === 'PAID') { ativo = false; await Swal.fire('Pago!', 'Pagamento confirmado pelo GolPay.', 'success'); location.reload(); return; }
+                if (s.status === 'EXPIRED' || s.status === 'CANCELLED') { ativo = false; Swal.fire('GolPay', 'Cobrança expirada. Gere outra.', 'warning'); return; }
+            } catch (e) {}
+            setTimeout(tick, 3000);
+        };
+        setTimeout(tick, 3000);
+    }
+    </script>
 </body>
 </html>
