@@ -37,10 +37,13 @@ RUN docker-php-ext-install soap
 # Install Composer
 COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
 
-# Install MinIO server and client
-RUN curl -fsSL https://dl.min.io/server/minio/release/linux-amd64/minio -o /usr/local/bin/minio \
-    && curl -fsSL https://dl.min.io/client/mc/release/linux-amd64/mc -o /usr/local/bin/mc \
-    && chmod +x /usr/local/bin/minio /usr/local/bin/mc
+# Install MinIO server and client (binaries copied from existing image to avoid TLS entropy issues at build time)
+COPY docker/minio /usr/local/bin/minio
+COPY docker/mc /usr/local/bin/mc
+RUN chmod +x /usr/local/bin/minio /usr/local/bin/mc
+
+# Sessões ficam no volume (storage), para o login sobreviver à troca do container em cada deploy
+RUN echo "session.save_path = /var/www/html/storage/sessions" > /usr/local/etc/php/conf.d/zz-sessoes.ini
 
 # Enable Apache modules
 RUN a2enmod rewrite && a2enmod headers && a2enmod proxy && a2enmod proxy_http

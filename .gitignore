@@ -187,3 +187,8 @@ investigate_*.php
 # (Comentado - migrations devem ir para o Git)
 # database/migrations/fix_*.sql
 # database/migrations/add_*.sql
+
+# Binários grandes do MinIO usados pelo Dockerfile (acima de 100 MB, não cabem no GitHub)
+docker/minio
+docker/mc
+*.patch

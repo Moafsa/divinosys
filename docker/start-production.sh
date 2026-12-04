@@ -59,6 +59,16 @@ fi
 
 echo "✅ Database migration completed successfully!"
 
+# Setup cron jobs (was missing in production - reminders, AI automations
+# and the accountant NFC-e report never ran because of this)
+echo "Setting up cron jobs..."
+(
+  echo "*/2 * * * * curl -s http://localhost/mvc/ajax/process_payment_reminders.php > /dev/null 2>&1"
+  echo "*/5 * * * * curl -s http://localhost/mvc/ajax/process_ai_automations.php > /dev/null 2>&1"
+  echo "30 6 * * * php /var/www/html/mvc/cron/enviar_relatorio_contador.php >> /var/log/enviar_relatorio_contador.log 2>&1"
+) | crontab -
+service cron start
+
 # Start Apache
 echo "Starting Apache..."
 exec apache2-foreground

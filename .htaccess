@@ -1,5 +1,9 @@
 RewriteEngine On
 
+# SEO: robots.txt e sitemap.xml gerados dinamicamente
+RewriteRule ^robots\.txt$ robots.php [L]
+RewriteRule ^sitemap\.xml$ sitemap.php [L]
+
 # Security headers
 Header always set X-Content-Type-Options nosniff
 Header always set X-Frame-Options DENY
@@ -65,4 +69,14 @@ ErrorDocument 500 /index.php?view=500
     AddOutputFilterByType DEFLATE application/rss+xml
     AddOutputFilterByType DEFLATE application/javascript
     AddOutputFilterByType DEFLATE application/x-javascript
+    AddOutputFilterByType DEFLATE image/svg+xml
+    AddOutputFilterByType DEFLATE application/json
+    AddOutputFilterByType DEFLATE application/manifest+json
 </IfModule>
+
+# PWA
+AddType application/manifest+json .webmanifest
+<Files "sw.js">
+    Header set Cache-Control "no-cache, max-age=0"
+    Header set Service-Worker-Allowed "/"
+</Files>

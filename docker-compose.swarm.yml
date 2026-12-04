@@ -1,7 +1,7 @@
 version: "3.7"
 
 services:
-  # Divino Lanches Application
+  # Divino Delivery Application
   divinosys_app:
     image: divinosys:latest
     networks:
@@ -18,7 +18,7 @@ services:
       - APP_ENV=production
       - APP_DEBUG=false
       - APP_URL=https://divsys.conext.click
-      - APP_NAME="Divino Lanches"
+      - APP_NAME="Divino Delivery"
       - APP_VERSION="2.0"
 
       # N8N Integration
@@ -42,7 +42,7 @@ services:
       - MAIL_PASSWORD=
       - MAIL_ENCRYPTION=null
       - MAIL_FROM_ADDRESS=noreply@divinolanches.com
-      - MAIL_FROM_NAME="Divino Lanches"
+      - MAIL_FROM_NAME="Divino Delivery"
       
       # File Upload
       - UPLOAD_MAX_SIZE=10M
