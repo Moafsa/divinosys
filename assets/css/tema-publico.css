@@ -473,3 +473,17 @@ body.ds-auth .rs-corpo h3 { color: var(--ds-ink); }
 }
 .lp-section .btn-lp-outline, .lp-alt .btn-lp-outline { background: #fff; color: var(--ds-ink); border-color: #e0d6c9; }
 .lp-section .btn-lp-outline:hover, .lp-alt .btn-lp-outline:hover { background: var(--ds-brand-50); border-color: var(--ds-brand); color: var(--ds-brand-700); }
+
+/* celular: a tabela de planos cabe na tela (4 colunas) em vez de ficar cortada à direita */
+@media (max-width: 575.98px) {
+    .lp-table thead th { font-size: .62rem; letter-spacing: .02em; padding: .8rem .3rem; }
+    .lp-table thead th:first-child { padding-left: .8rem; }
+    .lp-table td, .lp-table tbody th { padding: .8rem .3rem; font-size: .85rem; }
+    .lp-table tbody th { padding-left: .8rem; font-size: .82rem; }
+    .lp-table td strong { font-size: .82rem; white-space: nowrap; }
+}
+@media (max-width: 359.98px) {
+    .lp-table thead th { font-size: .55rem; letter-spacing: 0; padding-left: .2rem; padding-right: .2rem; }
+    .lp-table td, .lp-table tbody th { padding-left: .2rem; padding-right: .2rem; }
+    .lp-table thead th:first-child, .lp-table tbody th { padding-left: .6rem; }
+}
