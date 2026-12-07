@@ -686,7 +686,7 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                                          data-nome="<?php echo strtolower($produto['nome']); ?>">
                                         <div class="produto-card" onclick="adicionarProduto(<?php echo $produto['id']; ?>)">
                                             <?php if ($produto['imagem']): ?>
-                                                <img src="<?php echo htmlspecialchars($produto['imagem']); ?>" class="produto-imagem" alt="<?php echo htmlspecialchars($produto['nome']); ?>">
+                                                <img src="<?php echo htmlspecialchars($produto['imagem']); ?>" class="produto-imagem" alt="<?php echo htmlspecialchars($produto['nome']); ?>" loading="lazy" decoding="async">
                                             <?php else: ?>
                                                 <div class="produto-imagem produto-arte">
                                                     <img src="<?php echo \System\ArteHelper::paraProduto($produto['nome'], $produto['categoria_nome'] ?? ''); ?>" alt="" loading="lazy">
@@ -2082,8 +2082,12 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
         // Passar dados PHP para JavaScript (mesmo método da página desktop)
         window.produtosData = <?php echo json_encode($produtos); ?>;
         window.mesasData = <?php echo json_encode($mesas); ?>;
-        window.tenantData = <?php echo json_encode($tenant); ?>;
-        window.filialData = <?php echo json_encode($filial); ?>;
+        <?php
+        // Só o necessário vai para o navegador: a linha inteira trazia colunas pesadas (logos em base64) e chaves (asaas_api_key)
+        $campos = fn($linha, array $permitidos) => array_intersect_key((array)$linha, array_flip($permitidos));
+        ?>
+        window.tenantData = <?php echo json_encode($campos($tenant, ['id', 'nome', 'subdomain', 'logo_url', 'cor_primaria'])); ?>;
+        window.filialData = <?php echo json_encode($campos($filial, ['id', 'tenant_id', 'nome', 'endereco', 'telefone', 'email', 'logo_url', 'taxa_delivery_fixa', 'usar_calculo_distancia', 'raio_entrega_km', 'cor_primaria'])); ?>;
         window.todosIngredientes = <?php echo json_encode($todosIngredientes); ?>;
         window.categoriasData = <?php echo json_encode($categorias); ?>;
         window.usuarioNome = '<?php echo addslashes($user['login'] ?? 'Garçom'); ?>';
