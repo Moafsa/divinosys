@@ -88,7 +88,17 @@ try {
             out(['success' => true, 'establishment' => $me['name'] ?? null, 'cashbackPercent' => $me['cashbackPercent'] ?? null, 'webhook' => $secretEnc !== null]);
         }
         case 'getCategorias': {
-            $cats = $db->fetchAll("SELECT c.id, c.nome, g.percentual FROM categorias c LEFT JOIN golpay_cashback_categoria g ON g.categoria_id = c.id AND g.tenant_id = c.tenant_id AND g.filial_id = ? WHERE c.tenant_id = ? AND (c.filial_id = ? OR c.filial_id IS NULL) ORDER BY c.nome", [$filialId, $tenantId, $filialId]);
+            // Categorias são por filial. As linhas sem filial (NULL) são sobras sem produtos e duplicavam a lista;
+            // só entram como alternativa quando a filial não tem categorias próprias.
+            $sqlCats = "SELECT c.id, c.nome, g.percentual,
+                               (SELECT COUNT(*) FROM produtos p WHERE p.categoria_id = c.id AND p.tenant_id = c.tenant_id) AS produtos
+                          FROM categorias c
+                          LEFT JOIN golpay_cashback_categoria g ON g.categoria_id = c.id AND g.tenant_id = c.tenant_id AND g.filial_id = ?
+                         WHERE c.tenant_id = ? AND c.filial_id %s
+                         ORDER BY c.nome";
+            $cats = $db->fetchAll(sprintf($sqlCats, '= ?'), [$filialId, $tenantId, $filialId]);
+            if (!$cats) $cats = $db->fetchAll(sprintf($sqlCats, 'IS NULL'), [$filialId, $tenantId]);
+            foreach ($cats as &$cat) { $cat['produtos'] = (int) $cat['produtos']; } unset($cat);
             $padrao = null;
             $client = GolPayClient::forTenant($db, $tenantId, $filialId);
             if ($client) { try { $padrao = round(((float) ($client->me()['cashbackPercent'] ?? 0)) * 100, 2); } catch (\Throwable $e) {} }
@@ -100,8 +110,8 @@ try {
             if (!is_array($dados)) out(['success' => false, 'error' => 'Dados inválidos'], 400);
             foreach ($dados as $catId => $pct) {
                 $catId = (int) $catId;
-                $dono = $db->fetch("SELECT id FROM categorias WHERE id = ? AND tenant_id = ?", [$catId, $tenantId]);
-                if (!$dono) continue; // nunca grava categoria de outro tenant
+                $dono = $db->fetch("SELECT id FROM categorias WHERE id = ? AND tenant_id = ? AND (filial_id = ? OR filial_id IS NULL)", [$catId, $tenantId, $filialId]);
+                if (!$dono) continue; // nunca grava categoria de outro tenant/filial
                 if ($pct === '' || $pct === null) {
                     $db->query("DELETE FROM golpay_cashback_categoria WHERE tenant_id = ? AND filial_id = ? AND categoria_id = ?", [$tenantId, $filialId, $catId]);
                     continue;

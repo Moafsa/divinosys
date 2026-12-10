@@ -879,10 +879,13 @@ if ($tenant && $filial) {
                     <div id="golpay-cats" style="display:none" class="mt-4">
                         <hr>
                         <h6 class="mb-1">Cashback por categoria</h6>
-                        <p class="text-muted small mb-2">Deixe em branco para usar o percentual padrão (<span id="golpay-padrao">—</span>%). Em pedidos com várias categorias o cashback é a média ponderada pelo valor de cada item. Máximo de 30%.</p>
-                        <div id="golpay-cats-lista"></div>
-                        <button class="btn btn-sm btn-success mt-2" onclick="golpaySalvarCategorias()"><i class="fas fa-save me-1"></i>Salvar percentuais</button>
-                        <span class="small ms-2" id="golpay-cats-msg"></span>
+                        <p class="text-muted small mb-3">Crie um percentual e marque as categorias que recebem esse cashback. As categorias sem percentual usam o padrão (<span id="golpay-padrao">—</span>%). Em pedidos com várias categorias o cashback é a média ponderada pelo valor de cada item. Máximo de 30%.</p>
+                        <div id="golpay-regras"></div>
+                        <button type="button" class="btn btn-sm btn-outline-success" onclick="golpayNovaRegra()"><i class="fas fa-plus me-1"></i>Adicionar percentual</button>
+                        <div class="mt-3">
+                            <button type="button" class="btn btn-sm btn-success" onclick="golpaySalvarCategorias()"><i class="fas fa-save me-1"></i>Salvar</button>
+                            <span class="small ms-2" id="golpay-cats-msg"></span>
+                        </div>
                     </div>
                 </div>
                 <script>
@@ -899,31 +902,89 @@ if ($tenant && $filial) {
                             if (on) carregarCategorias(); else document.getElementById('golpay-cats').style.display = 'none';
                         }).catch(() => { st.textContent = ''; });
                     }
+                    // ---- Cashback por categoria: regras "percentual + categorias marcadas" ----
+                    let catsGolpay = [];   // [{id, nome, produtos}]
+                    let regrasGolpay = []; // [{pct: '10', ids: Set<number>}]
+                    function msgCats(txt, ok) {
+                        const m = document.getElementById('golpay-cats-msg');
+                        m.textContent = txt; m.className = 'small ms-2 ' + (ok ? 'text-success' : 'text-danger');
+                    }
+                    function desenharRegras() {
+                        const box = document.getElementById('golpay-regras');
+                        box.innerHTML = '';
+                        if (!regrasGolpay.length) {
+                            const v = document.createElement('div');
+                            v.className = 'text-muted small mb-2';
+                            v.textContent = 'Nenhum percentual personalizado: todas as categorias usam o padrão.';
+                            box.appendChild(v);
+                        }
+                        regrasGolpay.forEach((r, idx) => {
+                            const card = document.createElement('div');
+                            card.className = 'border rounded p-3 mb-3';
+                            const topo = document.createElement('div');
+                            topo.className = 'd-flex align-items-center mb-2 gap-2 flex-wrap';
+                            const lbl = document.createElement('span'); lbl.className = 'fw-semibold'; lbl.textContent = 'Cashback de';
+                            const inp = document.createElement('input');
+                            inp.type = 'number'; inp.min = '0'; inp.max = '30'; inp.step = '0.5'; inp.inputMode = 'decimal';
+                            inp.className = 'form-control form-control-sm'; inp.style.width = '90px'; inp.value = r.pct; inp.placeholder = 'ex.: 7,5';
+                            inp.addEventListener('input', () => { r.pct = inp.value; });
+                            const pc = document.createElement('span'); pc.textContent = '%';
+                            const info = document.createElement('span'); info.className = 'text-muted small'; info.textContent = r.ids.size + ' categoria(s)';
+                            const rem = document.createElement('button');
+                            rem.type = 'button'; rem.className = 'btn btn-sm btn-outline-danger ms-auto'; rem.title = 'Remover este percentual';
+                            rem.innerHTML = '<i class="fas fa-trash"></i>';
+                            rem.addEventListener('click', () => { regrasGolpay.splice(idx, 1); desenharRegras(); });
+                            topo.append(lbl, inp, pc, info, rem);
+                            const grade = document.createElement('div'); grade.className = 'd-flex flex-wrap gap-2';
+                            catsGolpay.forEach(c => {
+                                const outra = regrasGolpay.findIndex((o, k) => k !== idx && o.ids.has(c.id));
+                                const marcada = r.ids.has(c.id);
+                                const item = document.createElement('label');
+                                item.className = 'border rounded px-2 py-1 small d-flex align-items-center gap-1' + (outra >= 0 ? ' text-muted bg-light' : '') + (marcada ? ' border-success bg-success bg-opacity-10' : '');
+                                item.style.cursor = outra >= 0 ? 'not-allowed' : 'pointer';
+                                if (outra >= 0) item.title = 'Já está em outro percentual';
+                                const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = marcada; cb.disabled = outra >= 0;
+                                cb.addEventListener('change', () => { cb.checked ? r.ids.add(c.id) : r.ids.delete(c.id); desenharRegras(); });
+                                const nome = document.createElement('span'); nome.textContent = c.nome;
+                                item.append(cb, nome);
+                                if (c.produtos === 0) { const z = document.createElement('span'); z.className = 'text-muted'; z.textContent = '(sem produtos)'; item.append(z); }
+                                grade.appendChild(item);
+                            });
+                            card.append(topo, grade); box.appendChild(card);
+                        });
+                    }
                     async function carregarCategorias() {
                         const d = await fetch(url + '?action=getCategorias').then(r => r.json());
                         if (!d.success) return;
                         document.getElementById('golpay-padrao').textContent = d.padrao ?? '—';
-                        const box = document.getElementById('golpay-cats-lista');
-                        box.innerHTML = '';
+                        catsGolpay = d.categorias.map(c => ({ id: Number(c.id), nome: c.nome, produtos: Number(c.produtos) || 0 }));
+                        // Agrupa as categorias que já têm o mesmo percentual numa única regra.
+                        const grupos = new Map();
                         d.categorias.forEach(c => {
-                            const row = document.createElement('div');
-                            row.className = 'd-flex align-items-center mb-1';
-                            const nome = document.createElement('span'); nome.style.flex = '1'; nome.textContent = c.nome;
-                            const inp = document.createElement('input'); inp.type = 'number'; inp.min = '0'; inp.max = '30'; inp.step = '0.5';
-                            inp.className = 'form-control form-control-sm'; inp.style.width = '90px'; inp.dataset.cat = c.id; inp.placeholder = d.padrao ?? '';
-                            inp.value = c.percentual ?? '';
-                            const pc = document.createElement('span'); pc.className = 'ms-1'; pc.textContent = '%';
-                            row.append(nome, inp, pc); box.appendChild(row);
+                            if (c.percentual === null || c.percentual === '') return;
+                            const k = String(Number(c.percentual));
+                            if (!grupos.has(k)) grupos.set(k, new Set());
+                            grupos.get(k).add(Number(c.id));
                         });
+                        regrasGolpay = [...grupos.entries()].sort((a, b) => Number(a[0]) - Number(b[0])).map(([pct, ids]) => ({ pct, ids }));
+                        desenharRegras();
                         document.getElementById('golpay-cats').style.display = '';
                     }
+                    window.golpayNovaRegra = function () { regrasGolpay.push({ pct: '', ids: new Set() }); desenharRegras(); };
                     window.golpaySalvarCategorias = async function () {
                         const dados = {};
-                        document.querySelectorAll('#golpay-cats-lista input').forEach(i => { dados[i.dataset.cat] = i.value; });
+                        catsGolpay.forEach(c => { dados[c.id] = ''; }); // quem não está em nenhuma regra volta ao padrão
+                        for (const r of regrasGolpay) {
+                            if (!r.ids.size) continue;
+                            const v = parseFloat(String(r.pct).replace(',', '.'));
+                            if (r.pct === '' || isNaN(v) || v < 0 || v > 30) { msgCats('Informe um percentual entre 0 e 30 em cada regra com categorias marcadas.', false); return; }
+                            r.ids.forEach(id => { dados[id] = String(v); });
+                        }
                         const fd = new FormData(); fd.append('categorias', JSON.stringify(dados));
-                        const d = await fetch(url + '?action=saveCategorias', { method: 'POST', body: fd }).then(r => r.json());
-                        const m = document.getElementById('golpay-cats-msg');
-                        m.textContent = d.success ? 'Salvo!' : 'Erro: ' + d.error;
+                        try {
+                            const d = await fetch(url + '?action=saveCategorias', { method: 'POST', body: fd }).then(r => r.json());
+                            if (d.success) { msgCats('Salvo!', true); await carregarCategorias(); } else msgCats('Erro: ' + d.error, false);
+                        } catch (e) { msgCats('Erro ao salvar.', false); }
                     };
                     if (q.get('golpay') === 'erro') alert('GolPay: ' + (q.get('golpay_msg') || 'não foi possível conectar.'));
                     atualizar();
