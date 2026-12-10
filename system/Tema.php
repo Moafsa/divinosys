@@ -18,6 +18,8 @@ class Tema
     private const TELAS_ACESSO = ['home', 'restaurantes', 'login', 'login_admin', 'register', 'onboarding', 'subscription_expired'];
     /** Telas públicas que NÃO recebem o tema do sistema (têm visual próprio). */
     private const TELAS_PROPRIAS = ['cardapio_online', 'central_impressao', 'cardapio_impresso', 'logout', 'notas_fiscais', '404'];
+    /** Telas internas que NÃO recebem a camada "app" do celular (têm interface própria de celular ou são de impressão). */
+    private const SEM_CAMADA_APP = ['central_impressao', 'gerar_pedido'];
     /** Telas de acesso que não devem aparecer no Google. */
     private const NAO_INDEXAR = ['login', 'login_admin', 'subscription_expired', 'onboarding'];
 
@@ -85,6 +87,15 @@ class Tema
                 : '<link rel="stylesheet" href="' . $base['raiz'] . 'assets/css/tema.css?v=' . $v . '">' . "\n";
             // a cor da marca vem DEPOIS do CSS do tema, senão a cor padrão do arquivo vence a escolhida em Configurações
             $injetar .= self::estiloMarca($view);
+            // camada "app" do celular (barra de cima, abas, tabelas em cartões): só nas telas logadas
+            if (!$acesso && !in_array($view, self::SEM_CAMADA_APP, true)) {
+                $injetar .= '<link rel="stylesheet" href="' . $base['raiz'] . 'assets/css/app-mobile.css?v=' . self::versao('assets/css/app-mobile.css') . '">' . "\n"
+                    . '<meta name="mobile-web-app-capable" content="yes">' . "\n"
+                    . '<meta name="apple-mobile-web-app-capable" content="yes">' . "\n"
+                    . '<meta name="apple-mobile-web-app-status-bar-style" content="default">' . "\n"
+                    . '<meta name="apple-mobile-web-app-title" content="' . self::e(self::nomeApp()) . '">' . "\n"
+                    . '<script defer src="' . $base['raiz'] . 'assets/js/app-mobile.js?v=' . self::versao('assets/js/app-mobile.js') . '"></script>' . "\n";
+            }
         }
         $injetar .= self::tagsSeo($view, $acesso, $propria, $html, $base);
         if (!$propria) {
@@ -96,6 +107,13 @@ class Tema
         }
         $html = substr_replace($html, $injetar, stripos($mascara, '</head>'), 0);
 
+        // área segura do celular (notch e barra de gestos): o app precisa de viewport-fit=cover
+        if (!$propria && !$acesso && !in_array($view, self::SEM_CAMADA_APP, true)) {
+            $html = preg_replace_callback('~<meta\s+name=(["\'])viewport\1\s+content=(["\'])([^"\']*)\2~i', function ($m) {
+                return stripos($m[3], 'viewport-fit') === false ? '<meta name=' . $m[1] . 'viewport' . $m[1] . ' content=' . $m[2] . rtrim($m[3], ', ') . ', viewport-fit=cover' . $m[2] : $m[0];
+            }, $html, 1);
+        }
+
         // cores "de fábrica" antigas (roxo/azul) escritas direto no CSS das telas passam a usar a cor da marca.
         // Só mexe em <style> e style="..."; textos de JavaScript (gráficos etc.) ficam como estão.
         if (!$propria) {
@@ -105,6 +123,19 @@ class Tema
         // ícones Font Awesome -> Phosphor (o que já está no HTML sai pronto; o que o JS criar depois é trocado por assets/js/icones.js)
         if (!$propria && !in_array($view, ['central_impressao'], true)) {
             $html = self::trocarIcones($html);
+        }
+
+        // imagens das telas internas carregam só quando chegam perto da tela (listas com dezenas de fotos pesavam MBs no celular).
+        // Só tags <img> reais: o que está dentro de <script>/<style> fica como está.
+        if (!$propria && $view !== 'central_impressao') {
+            $m2 = self::mascarar($html);
+            if (preg_match_all('~<img\b[^>]*>~i', $m2, $imgs, PREG_OFFSET_CAPTURE) && !empty($imgs[0])) {
+                foreach (array_reverse($imgs[0]) as [$tag, $pos]) {
+                    if (stripos($tag, 'loading=') === false) {
+                        $html = substr_replace($html, '<img loading="lazy" decoding="async"', $pos, 4);
+                    }
+                }
+            }
         }
 
         // CSS/JS locais ganham ?v=<data do arquivo>: o navegador nunca usa uma cópia antiga depois de uma atualização
@@ -134,7 +165,7 @@ class Tema
 
         // classe no <body> para o CSS saber em que tipo de tela está
         if (!$propria && preg_match('~<body([^>]*)>~i', $mascara, $m, PREG_OFFSET_CAPTURE)) {
-            $classe = $acesso ? 'ds-auth' : 'ds-app';
+            $classe = ($acesso ? 'ds-auth' : 'ds-app') . ' ds-v-' . preg_replace('/[^A-Za-z0-9_-]/', '', $view);
             $atributos = $m[1][0];
             if (preg_match('~class=(["\'])(.*?)\1~i', $atributos, $c)) {
                 $novoCorpo = '<body' . str_replace($c[0], 'class=' . $c[1] . trim($c[2] . ' ' . $classe) . $c[1], $atributos) . '>';

@@ -200,6 +200,12 @@ class MobilePedidoInterface {
     }
 
     abrirMenu() {
+        // O menu do sistema é a barra lateral (#sidebar). O menu antigo (#mobile-menu) é escondido pelo tema nas páginas que têm a barra.
+        if (document.getElementById('sidebar') && typeof window.toggleMobileSidebar === 'function') {
+            // depois do clique, senão o "fechar ao clicar fora" do sidebar.js fecha a barra no mesmo toque
+            setTimeout(window.toggleMobileSidebar, 0);
+            return;
+        }
         if (typeof window.toggleMobileMenu === 'function') {
             window.toggleMobileMenu();
         } else {

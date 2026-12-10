@@ -137,7 +137,7 @@ $rotuloRecurso = fn($k) => $nomesRecursos[$k] ?? ucfirst(str_replace('_', ' ', (
     <main id="conteudo">
         <section class="lp-hero">
             <div class="container">
-                <div class="row align-items-center g-5">
+                <div class="row align-items-center gy-5 gx-lg-5">
                     <div class="col-lg-6">
                         <span class="lp-chip"><i class="ph-bold ph-lightning"></i> Pedidos, cozinha e caixa no mesmo lugar</span>
                         <h1 class="lp-title">Sistema de gestão para <em>restaurantes, lanchonetes</em> e delivery</h1>

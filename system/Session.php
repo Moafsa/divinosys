@@ -31,6 +31,12 @@ class Session
             
             session_start();
         }
+
+        // Sessões antigas guardavam a filial inteira, com a coluna `configuracao` (logos em base64, vários MB):
+        // cada requisição lia e regravava tudo isso. Limpa na primeira vez que a sessão é aberta.
+        if (isset($_SESSION['filial']) && is_array($_SESSION['filial']) && array_key_exists('configuracao', $_SESSION['filial'])) {
+            unset($_SESSION['filial']['configuracao']);
+        }
     }
 
     public function set($key, $value)
@@ -152,6 +158,8 @@ class Session
     public function setFilial($filial)
     {
         error_log("Session::setFilial - Setting filial: " . ($filial['id'] ?? 'NULL') . " - " . ($filial['nome'] ?? 'N/A'));
+        // `configuracao` (JSON grande com as logos do cardápio impresso) não deve ir para a sessão: ela é relida a cada requisição
+        unset($filial['configuracao']);
         $this->set('filial', $filial);
         $this->set('filial_id', $filial['id']);
         $this->set('filial_nome', $filial['nome']);
