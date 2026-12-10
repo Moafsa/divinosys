@@ -70,6 +70,34 @@ class GolPayClient
         return $json;
     }
 
+    public static function webUrl(): string { return rtrim(getenv('GOLPAY_WEB_URL') ?: 'https://golpay.app', '/'); }
+    public static function apiUrl(): string { return rtrim(getenv('GOLPAY_API_URL') ?: 'https://api.golpay.app', '/'); }
+
+    /** URL de retorno da conexão (precisa ser idêntica na autorização e na troca do código). */
+    public static function callbackUrl(): string
+    {
+        $base = rtrim(getenv('APP_PUBLIC_URL') ?: '', '/');
+        if (strpos($base, 'https://') !== 0) throw new \Exception('APP_PUBLIC_URL (https) não configurada no servidor.');
+        return $base . '/mvc/ajax/golpay_callback.php';
+    }
+
+    /** Troca o código de uso único (servidor→servidor) pela chave de integração. */
+    public static function exchangeCode(string $code): array
+    {
+        $ch = curl_init(self::apiUrl() . '/partner/connect/token');
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode(['code' => $code, 'clientId' => 'divinosys', 'redirectUri' => self::callbackUrl()]),
+        ]);
+        $res = curl_exec($ch); $http = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        $json = json_decode((string) $res, true) ?: [];
+        if ($http >= 400 || empty($json['apiKey'])) throw new \Exception($json['error'] ?? 'Não foi possível concluir a conexão com o GolPay.');
+        return $json;
+    }
+
+    public function disconnect(): array { return $this->request('POST', '/disconnect'); }
+
     public function me(): array { return $this->request('GET', '/me'); }
 
     public function createCharge(string $externalOrderId, float $amount): array

@@ -38,6 +38,13 @@ try {
             $row = $db->fetch("SELECT establishment_name, base_url, ativo FROM golpay_config WHERE tenant_id = ? AND filial_id = ?", [$tenantId, $filialId]);
             out(['success' => true, 'configured' => (bool) $row, 'config' => $row]);
         }
+        case 'connectUrl': {
+            if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores podem conectar o GolPay'], 403);
+            $state = bin2hex(random_bytes(16));
+            $_SESSION['golpay_connect_state'] = $state;
+            $url = GolPayClient::webUrl() . '/pos/conectar?' . http_build_query(['client' => 'divinosys', 'redirect_uri' => GolPayClient::callbackUrl(), 'state' => $state]);
+            out(['success' => true, 'url' => $url]);
+        }
         case 'saveConfig': {
             // Só admin altera a chave de pagamento.
             if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores podem configurar o GolPay'], 403);
@@ -63,7 +70,8 @@ try {
         }
         case 'disable': {
             if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores'], 403);
-            $db->query("UPDATE golpay_config SET ativo = FALSE, updated_at = NOW() WHERE tenant_id = ? AND filial_id = ?", [$tenantId, $filialId]);
+            try { $c = GolPayClient::forTenant($db, $tenantId, $filialId); if ($c) $c->disconnect(); } catch (\Throwable $e) { error_log('GolPay disconnect: ' . $e->getMessage()); }
+            $db->query("DELETE FROM golpay_config WHERE tenant_id = ? AND filial_id = ?", [$tenantId, $filialId]);
             out(['success' => true]);
         }
         case 'createCharge': {

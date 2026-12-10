@@ -857,36 +857,35 @@ if ($tenant && $filial) {
                 <!-- Integração GolPay (PIX + FGOL, cashback automático) -->
                 <div class="config-card" id="golpay-card">
                     <h5 class="mb-3"><i class="fas fa-qrcode me-2"></i>GolPay — pagamento com cashback</h5>
-                    <p class="text-muted mb-3">Receba por PIX/FGOL via QR Code no fechamento do pedido. O cliente ganha cashback automático e o pedido é baixado sozinho quando o pagamento cai. Gere a chave de integração no painel GolPay (Configurações &gt; Integrações).</p>
-                    <div class="row align-items-end">
-                        <div class="col-md-7 mb-3">
-                            <label class="form-label">Chave de integração GolPay</label>
-                            <input type="password" class="form-control" id="golpay-api-key" autocomplete="off" placeholder="Cole a chave gerada no GolPay">
-                            <small class="text-muted" id="golpay-status">Verificando...</small>
-                        </div>
-                        <div class="col-md-5 mb-3">
-                            <button class="btn btn-success" onclick="golpaySalvar()"><i class="fas fa-link me-2"></i>Conectar</button>
-                            <button class="btn btn-outline-secondary" onclick="golpayDesativar()">Desativar</button>
-                        </div>
-                    </div>
+                    <p class="text-muted mb-3">Receba por PIX/FGOL via QR Code no fechamento do pedido. O cliente ganha cashback automático e o pedido é baixado sozinho quando o pagamento cai. Você entra na sua conta GolPay e autoriza; nenhuma senha ou chave passa por aqui.</p>
+                    <div class="mb-2"><small class="text-muted" id="golpay-status">Verificando...</small></div>
+                    <button class="btn btn-success" id="golpay-conectar" onclick="golpayConectar()"><i class="fas fa-link me-2"></i>Conectar com GolPay</button>
+                    <button class="btn btn-outline-secondary" id="golpay-desconectar" style="display:none" onclick="golpayDesconectar()">Desconectar</button>
                 </div>
                 <script>
                 (function () {
                     const url = 'mvc/ajax/golpay.php';
                     const st = document.getElementById('golpay-status');
-                    fetch(url + '?action=getConfig').then(r => r.json()).then(d => {
-                        st.textContent = d.configured && d.config.ativo ? 'Conectado a ' + (d.config.establishment_name || 'GolPay') : 'Não conectado.';
-                    }).catch(() => { st.textContent = ''; });
-                    window.golpaySalvar = async function () {
-                        const fd = new FormData();
-                        fd.append('api_key', document.getElementById('golpay-api-key').value);
-                        const d = await fetch(url + '?action=saveConfig', { method: 'POST', body: fd }).then(r => r.json());
-                        if (d.success) { document.getElementById('golpay-api-key').value = ''; st.textContent = 'Conectado a ' + (d.establishment || 'GolPay') + (d.webhook ? ' (baixa automática ativa)' : ' (baixa por consulta; defina APP_PUBLIC_URL https para baixa instantânea)'); }
-                        else st.textContent = 'Erro: ' + d.error;
+                    const q = new URLSearchParams(location.search);
+                    function atualizar() {
+                        fetch(url + '?action=getConfig').then(r => r.json()).then(d => {
+                            const on = d.configured && d.config.ativo;
+                            st.textContent = on ? 'Conectado a ' + (d.config.establishment_name || 'GolPay') : 'Não conectado.';
+                            document.getElementById('golpay-desconectar').style.display = on ? '' : 'none';
+                            document.getElementById('golpay-conectar').textContent = on ? 'Reconectar' : 'Conectar com GolPay';
+                        }).catch(() => { st.textContent = ''; });
+                    }
+                    if (q.get('golpay') === 'erro') alert('GolPay: ' + (q.get('golpay_msg') || 'não foi possível conectar.'));
+                    atualizar();
+                    window.golpayConectar = async function () {
+                        const d = await fetch(url + '?action=connectUrl').then(r => r.json());
+                        if (d.success) location.href = d.url; else alert('GolPay: ' + d.error);
                     };
-                    window.golpayDesativar = async function () {
+                    window.golpayDesconectar = async function () {
+                        if (!confirm('Desconectar o GolPay? Os pedidos deixam de poder ser cobrados por QR.')) return;
                         const d = await fetch(url + '?action=disable', { method: 'POST' }).then(r => r.json());
-                        st.textContent = d.success ? 'Desativado.' : 'Erro: ' + d.error;
+                        if (!d.success) alert('GolPay: ' + d.error);
+                        atualizar();
                     };
                 })();
                 </script>
