@@ -79,6 +79,9 @@ function nomeForma(?string $forma): string
     if ($m === 'pix') {
         return 'PIX';
     }
+    if ($m === 'golpay') {
+        return 'GolPay';
+    }
     if (strpos($m, 'fiado') === 0) {
         return 'Fiado (a prazo)';
     }

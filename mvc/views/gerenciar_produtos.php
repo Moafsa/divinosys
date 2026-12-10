@@ -378,7 +378,7 @@ if ($tenant && $filial) {
                                 <div class="produto-card">
                                     <?php if ($produto['imagem']): ?>
                                         <img src="<?php echo htmlspecialchars($produto['imagem']); ?>" class="produto-imagem" alt="<?php echo htmlspecialchars($produto['nome']); ?>" onerror="this.onerror=null; this.style.display='none'; this.nextElementSibling.style.display='flex';">
-                                        <div class="produto-imagem d-flex align-items-center justify-content-center bg-light" style="display:none;">
+                                        <div class="produto-imagem bg-light" style="display:none; align-items:center; justify-content:center;">
                                             <i class="fas fa-image text-muted"></i>
                                         </div>
                                     <?php else: ?>

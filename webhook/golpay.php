@@ -28,7 +28,7 @@ try {
     $data = json_decode($body, true);
     $ext = $data['externalOrderId'] ?? '';
     // Só aceita cobranças deste tenant/filial (o prefixo é montado em golpay.php).
-    if (!preg_match('/^dv-' . $tenantId . '-' . $filialId . '-\d+$/', $ext)) { http_response_code(200); echo '{"ignored":true}'; exit; }
+    if (!preg_match('/^dv-' . $tenantId . '-' . $filialId . '-(c\d+|\d+(-\d+)?)$/', $ext)) { http_response_code(200); echo '{"ignored":true}'; exit; }
 
     if (($data['event'] ?? '') === 'charge.paid') {
         GolPayPedido::marcarPago($db, $tenantId, $filialId, $ext);

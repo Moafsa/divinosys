@@ -18,23 +18,95 @@ require_once __DIR__ . '/../model/GolPayPedido.php';
 
 function out($data, int $code = 200) { ob_clean(); http_response_code($code); echo json_encode($data); exit; }
 
-/** Cria (ou reaproveita) a cobrança GolPay do pedido. Valor sempre do banco. */
-function golpayEnsureCharge($db, $client, $tenantId, $filialId, int $pedidoId): array
+/**
+ * Resolve o alvo da cobrança a partir do POST: um pedido (pedido_id) ou uma mesa (mesa_id).
+ * Tudo vem do banco: o navegador só diz qual pedido/mesa.
+ * @return array ['escopo','id','pedidos'=>int[],'saldo'=>float,'totalLiquido'=>float]
+ */
+function golpayAlvo($db, $tenantId, $filialId): array
 {
-    $pedido = $db->fetch("SELECT idpedido, valor_total, valor_pago, status FROM pedido WHERE idpedido = ? AND tenant_id = ? AND filial_id = ?", [$pedidoId, $tenantId, $filialId]);
+    $mesaId = trim((string) ($_POST['mesa_id'] ?? ''));
+    if ($mesaId !== '' && $mesaId !== '999') {
+        $pedidos = GolPayPedido::pedidosAbertosMesa($db, $tenantId, $filialId, $mesaId);
+        if (!$pedidos) out(['success' => false, 'error' => 'A mesa não tem pedidos em aberto'], 400);
+        $saldo = 0.0; $liquido = 0.0; $ids = [];
+        foreach ($pedidos as $p) {
+            $ids[] = (int) $p['idpedido'];
+            $saldo += max(0, (float) ($p['saldo_devedor'] ?? 0));
+            $liquido += GolPayPedido::totalLiquidoPedido($db, $tenantId, $filialId, (int) $p['idpedido']);
+        }
+        return ['escopo' => 'mesa', 'id' => $mesaId, 'pedidos' => $ids, 'saldo' => $saldo, 'totalLiquido' => $liquido];
+    }
+    $pedidoId = (int) ($_POST['pedido_id'] ?? 0);
+    $pedido = $db->fetch("SELECT idpedido, status FROM pedido WHERE idpedido = ? AND tenant_id = ? AND filial_id = ?", [$pedidoId, $tenantId, $filialId]);
     if (!$pedido) out(['success' => false, 'error' => 'Pedido não encontrado'], 404);
-    if ($pedido['status'] === 'Finalizado') out(['success' => false, 'error' => 'Pedido já finalizado'], 400);
-    $valor = round((float) $pedido['valor_total'] - (float) ($pedido['valor_pago'] ?? 0), 2);
-    if ($valor <= 0) out(['success' => false, 'error' => 'Pedido sem saldo a cobrar'], 400);
-    $ext = "dv-{$tenantId}-{$filialId}-{$pedidoId}";
-    $charge = $client->createCharge($ext, $valor, $client->cashbackDoPedido($db, $tenantId, $filialId, $pedidoId));
-    $db->query(
-        "INSERT INTO golpay_cobrancas (tenant_id, filial_id, pedido_id, external_order_id, golpay_charge_id, valor, status)
-         VALUES (?, ?, ?, ?, ?, ?, 'AWAITING_SCAN')
-         ON CONFLICT (external_order_id) DO UPDATE SET golpay_charge_id = EXCLUDED.golpay_charge_id, valor = EXCLUDED.valor, status = 'AWAITING_SCAN', updated_at = NOW()",
-        [$tenantId, $filialId, $pedidoId, $ext, $charge['id'] ?? null, $valor]
+    if (in_array(trim((string) $pedido['status']), ['Finalizado', 'Cancelado'], true)) out(['success' => false, 'error' => 'Pedido já finalizado'], 400);
+    return [
+        'escopo' => 'pedido', 'id' => $pedidoId, 'pedidos' => [$pedidoId],
+        'saldo' => GolPayPedido::saldoPedido($db, $tenantId, $filialId, $pedidoId),
+        'totalLiquido' => GolPayPedido::totalLiquidoPedido($db, $tenantId, $filialId, $pedidoId),
+    ];
+}
+
+/**
+ * Cria (ou reaproveita) uma cobrança GolPay de um VALOR (parcial) do pedido/mesa.
+ * modo 'pix': recebido pelo GolPay e lançado como pagamento quando confirmar.
+ * modo 'cashback': a pessoa pagou em dinheiro/maquininha; só concede o cashback sobre esse valor.
+ * Cada tentativa tem identificador próprio (o GolPay não altera uma cobrança já criada), e o percentual
+ * do cashback é calculado agora sobre os itens do pedido/mesa.
+ */
+function golpayCriarCobranca($db, $client, $tenantId, $filialId, array $alvo, float $valor, string $modo, string $nome, string $telefone): array
+{
+    $valor = round($valor, 2);
+    if ($valor <= 0) out(['success' => false, 'error' => 'Informe um valor maior que zero'], 400);
+    $limite = $modo === 'pix' ? $alvo['saldo'] : $alvo['totalLiquido'];
+    if ($valor > $limite + 0.01) {
+        out(['success' => false, 'error' => sprintf('O valor (R$ %s) passa do %s (R$ %s)', number_format($valor, 2, ',', '.'), $modo === 'pix' ? 'saldo a pagar' : 'total', number_format($limite, 2, ',', '.'))], 400);
+    }
+    $pct = $client->cashbackDosPedidos($db, $tenantId, $filialId, $alvo['pedidos']);
+    $pctDb = $pct === null ? null : round($pct, 4);
+    $col = $alvo['escopo'] === 'mesa' ? 'mesa_id' : 'pedido_id';
+
+    // Cashback: não passa do total (evita dar cashback duas vezes sobre o mesmo consumo).
+    if ($modo === 'cashback') {
+        $ja = $db->fetch(
+            "SELECT COALESCE(SUM(valor), 0) AS t FROM golpay_cobrancas WHERE tenant_id = ? AND filial_id = ? AND modo = 'cashback' AND status = 'PAID' AND $col = ? "
+            . "AND created_at >= (SELECT MIN(created_at) FROM pedido WHERE idpedido IN (" . implode(',', array_map('intval', $alvo['pedidos'])) . "))",
+            [$tenantId, $filialId, (string) $alvo['id']]
+        );
+        if ((float) $ja['t'] + $valor > $alvo['totalLiquido'] + 0.01) {
+            out(['success' => false, 'error' => 'Esse valor somado ao cashback já dado passa do total do pedido'], 400);
+        }
+    }
+
+    // Reaproveita uma cobrança aberta idêntica (clique repetido, código por WhatsApp, recarga de FGOL).
+    $reuso = $db->fetch(
+        "SELECT id, external_order_id FROM golpay_cobrancas WHERE tenant_id = ? AND filial_id = ? AND $col = ? AND modo = ? AND status = 'AWAITING_SCAN'
+            AND ABS(valor - ?) < 0.005 AND created_at > NOW() - INTERVAL '10 minutes'
+            AND ((cashback_percent IS NULL AND ?::numeric IS NULL) OR ABS(COALESCE(cashback_percent, 0) - COALESCE(?::numeric, 0)) < 0.00005)
+          ORDER BY id DESC LIMIT 1",
+        [$tenantId, $filialId, (string) $alvo['id'], $modo, $valor, $pctDb, $pctDb]
     );
-    return ['ext' => $ext, 'valor' => $valor, 'charge' => $charge];
+    if ($reuso) {
+        $ext = $reuso['external_order_id'];
+    } else {
+        $nova = $db->fetch(
+            "INSERT INTO golpay_cobrancas (tenant_id, filial_id, pedido_id, mesa_id, external_order_id, valor, status, modo, cashback_percent, nome_cliente, telefone_cliente)
+             VALUES (?, ?, ?, ?, ?, ?, 'AWAITING_SCAN', ?, ?, ?, ?) RETURNING id",
+            [$tenantId, $filialId, $alvo['escopo'] === 'pedido' ? $alvo['id'] : null, $alvo['escopo'] === 'mesa' ? $alvo['id'] : null,
+             'tmp-' . bin2hex(random_bytes(8)), $valor, $modo, $pctDb, $nome !== '' ? mb_substr($nome, 0, 120) : null, $telefone !== '' ? mb_substr($telefone, 0, 30) : null]
+        );
+        $ext = "dv-{$tenantId}-{$filialId}-c{$nova['id']}";
+        $db->query("UPDATE golpay_cobrancas SET external_order_id = ? WHERE id = ?", [$ext, $nova['id']]);
+    }
+    try {
+        $charge = $client->createCharge($ext, $valor, $pct);
+    } catch (\Throwable $e) {
+        $db->query("UPDATE golpay_cobrancas SET status = 'CANCELLED', updated_at = NOW() WHERE external_order_id = ? AND status = 'AWAITING_SCAN'", [$ext]);
+        throw $e;
+    }
+    $db->query("UPDATE golpay_cobrancas SET golpay_charge_id = ?, updated_at = NOW() WHERE external_order_id = ?", [$charge['id'] ?? null, $ext]);
+    return ['ext' => $ext, 'valor' => $valor, 'charge' => $charge, 'percentual' => $pct];
 }
 
 try {
@@ -133,13 +205,17 @@ try {
             out(['success' => true]);
         }
         case 'createCharge': {
+            // Recebimento pelo GolPay (PIX/FGOL) de um valor parcial do pedido ou da mesa.
             $client = GolPayClient::forTenant($db, $tenantId, $filialId);
             if (!$client) out(['success' => false, 'error' => 'GolPay não configurado para esta filial'], 400);
-            $r = golpayEnsureCharge($db, $client, $tenantId, $filialId, (int) ($_POST['pedido_id'] ?? 0));
-            out(['success' => true, 'externalOrderId' => $r['ext'], 'valor' => $r['valor'], 'qrPngBase64' => $r['charge']['qrPngBase64'] ?? null, 'expiresAt' => $r['charge']['expiresAt'] ?? null]);
+            $alvo = golpayAlvo($db, $tenantId, $filialId);
+            $r = golpayCriarCobranca($db, $client, $tenantId, $filialId, $alvo, (float) str_replace(',', '.', (string) ($_POST['valor'] ?? 0)), 'pix',
+                trim($_POST['nome_cliente'] ?? ''), trim($_POST['telefone_cliente'] ?? ''));
+            out(['success' => true, 'externalOrderId' => $r['ext'], 'valor' => $r['valor'], 'cashbackPercent' => $r['percentual'],
+                 'qrPngBase64' => $r['charge']['qrPngBase64'] ?? null, 'expiresAt' => $r['charge']['expiresAt'] ?? null]);
         }
         case 'manualCashback': {
-            // Venda paga em dinheiro/maquininha: dá cashback GolPay ao cliente (telefone/CPF).
+            // Quem pagou em dinheiro/maquininha ganha o cashback GolPay sobre o valor que pagou (telefone do cliente).
             // O FGOL do cashback sai da carteira do restaurante; se faltar, devolve link de compra.
             $client = GolPayClient::forTenant($db, $tenantId, $filialId);
             if (!$client) out(['success' => false, 'error' => 'GolPay não configurado para esta filial'], 400);
@@ -149,30 +225,51 @@ try {
                 'payerOtpCode' => trim($_POST['otp'] ?? ''),
             ], fn($v) => $v !== '');
             if (empty($payer['payerPhone']) && empty($payer['payerCpf'])) out(['success' => false, 'error' => 'Informe o telefone ou CPF do cliente'], 400);
-            $r = golpayEnsureCharge($db, $client, $tenantId, $filialId, (int) ($_POST['pedido_id'] ?? 0));
+            $alvo = golpayAlvo($db, $tenantId, $filialId);
+            $r = golpayCriarCobranca($db, $client, $tenantId, $filialId, $alvo, (float) str_replace(',', '.', (string) ($_POST['valor'] ?? 0)), 'cashback', '', (string) ($payer['payerPhone'] ?? ''));
             [$http, $res] = $client->settleManual($r['ext'], $payer);
             if ($http >= 400) {
                 out(['success' => false, 'error' => $res['error'] ?? 'Falha ao registrar o cashback', 'needsOtp' => !empty($res['needsOtp']),
                      'needsRecharge' => !empty($res['needsRecharge']), 'shortfallBrl' => $res['shortfallBrl'] ?? null, 'rechargeUrl' => $res['rechargeUrl'] ?? null]);
             }
-            // Cobrança paga no GolPay; o pedido NÃO é fechado aqui — o caixa fecha com a forma de pagamento real.
-            GolPayPedido::marcarPago($db, $tenantId, $filialId, $r['ext'], false);
-            out(['success' => true]);
+            // Só confirma o cashback; o pagamento em si é lançado pelo caixa com a forma real (Dinheiro, Cartão...).
+            GolPayPedido::marcarPago($db, $tenantId, $filialId, $r['ext']);
+            out(['success' => true, 'valor' => $r['valor'], 'cashbackPercent' => $r['percentual']]);
         }
         case 'status': {
             $ext = $_GET['external_order_id'] ?? '';
             $cob = $db->fetch("SELECT * FROM golpay_cobrancas WHERE external_order_id = ? AND tenant_id = ? AND filial_id = ?", [$ext, $tenantId, $filialId]);
             if (!$cob) out(['success' => false, 'error' => 'Cobrança não encontrada'], 404);
-            if ($cob['status'] === 'PAID') out(['success' => true, 'status' => 'PAID']);
-            $client = GolPayClient::forTenant($db, $tenantId, $filialId);
-            if (!$client) out(['success' => false, 'error' => 'GolPay não configurado'], 400);
-            $st = $client->chargeStatus($ext);
-            $status = $st['status'] ?? 'UNKNOWN';
-            if ($status === 'PAID') GolPayPedido::marcarPago($db, $tenantId, $filialId, $ext);
-            elseif (in_array($status, ['EXPIRED', 'CANCELLED'], true)) {
-                $db->query("UPDATE golpay_cobrancas SET status = ?, updated_at = NOW() WHERE external_order_id = ?", [$status, $ext]);
+            $status = $cob['status'];
+            if ($status !== 'PAID') {
+                $client = GolPayClient::forTenant($db, $tenantId, $filialId);
+                if (!$client) out(['success' => false, 'error' => 'GolPay não configurado'], 400);
+                $st = $client->chargeStatus($ext);
+                $status = $st['status'] ?? 'UNKNOWN';
+                if (in_array($status, ['EXPIRED', 'CANCELLED'], true)) {
+                    $db->query("UPDATE golpay_cobrancas SET status = ?, updated_at = NOW() WHERE external_order_id = ? AND status <> 'PAID'", [$status, $ext]);
+                }
             }
-            out(['success' => true, 'status' => $status, 'cashbackAmount' => $st['cashbackAmount'] ?? null]);
+            if ($status === 'PAID') {
+                $m = GolPayPedido::marcarPago($db, $tenantId, $filialId, $ext, $session->get('user_id'));
+                out(['success' => true, 'status' => 'PAID', 'registrado' => $m['registrado'], 'erro' => $m['erro'], 'resultado' => $m['resultado']]);
+            }
+            out(['success' => true, 'status' => $status]);
+        }
+        case 'pendentes': {
+            // Pagamentos já confirmados no GolPay que ainda não foram lançados no pedido/mesa (rede de segurança).
+            $mesaId = trim((string) ($_GET['mesa_id'] ?? '')); $pedidoId = (int) ($_GET['pedido_id'] ?? 0);
+            $rows = $db->fetchAll(
+                "SELECT external_order_id, valor, erro_registro, paid_at FROM golpay_cobrancas
+                  WHERE tenant_id = ? AND filial_id = ? AND modo = 'pix' AND status = 'PAID' AND pagamento_registrado_em IS NULL
+                    AND (pedido_id = ? OR (mesa_id IS NOT NULL AND mesa_id = ?)) ORDER BY id",
+                [$tenantId, $filialId, $pedidoId, $mesaId]
+            );
+            out(['success' => true, 'pendentes' => $rows]);
+        }
+        case 'lancar': {
+            $m = GolPayPedido::lancarPagamento($db, $tenantId, $filialId, (string) ($_POST['external_order_id'] ?? ''), $session->get('user_id'));
+            out(['success' => $m['registrado'], 'registrado' => $m['registrado'], 'erro' => $m['erro'], 'resultado' => $m['resultado']]);
         }
         default:
             out(['success' => false, 'error' => 'Ação inválida'], 400);

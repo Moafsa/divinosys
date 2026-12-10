@@ -121,18 +121,23 @@ class GolPayClient
     }
 
     /**
-     * Cashback ponderado do pedido pelas categorias configuradas (fração 0-1), ou null se
-     * nenhuma categoria do pedido tem percentual próprio (usa o padrão do GolPay).
+     * Cashback ponderado dos pedidos (um pedido ou todos os abertos de uma mesa) pelas categorias
+     * configuradas (fração 0-1), ou null se nenhuma categoria tem percentual próprio (usa o padrão do GolPay).
+     * Como não se sabe quem consumiu o quê, o percentual é a média ponderada de todos os itens e vale para
+     * qualquer valor parcial pago.
      */
-    public function cashbackDoPedido($db, $tenantId, $filialId, int $pedidoId): ?float
+    public function cashbackDosPedidos($db, $tenantId, $filialId, array $pedidoIds): ?float
     {
+        $pedidoIds = array_values(array_filter(array_map('intval', $pedidoIds)));
+        if (!$pedidoIds) return null;
+        $marcas = implode(',', array_fill(0, count($pedidoIds), '?'));
         $rows = $db->fetchAll(
             "SELECT pr.categoria_id, SUM(pi.valor_total) AS total
                FROM pedido_itens pi
                LEFT JOIN produtos pr ON pr.id = pi.produto_id AND pr.tenant_id = pi.tenant_id AND pr.filial_id = pi.filial_id
-              WHERE pi.pedido_id = ? AND pi.tenant_id = ? AND pi.filial_id = ?
+              WHERE pi.pedido_id IN ($marcas) AND pi.tenant_id = ? AND pi.filial_id = ?
               GROUP BY pr.categoria_id",
-            [$pedidoId, $tenantId, $filialId]
+            array_merge($pedidoIds, [$tenantId, $filialId])
         );
         $custom = [];
         foreach ($db->fetchAll("SELECT categoria_id, percentual FROM golpay_cashback_categoria WHERE tenant_id = ? AND filial_id = ?", [$tenantId, $filialId]) as $c) {
@@ -151,6 +156,11 @@ class GolPayClient
             $soma += $valor * $pct; $base += $valor;
         }
         return ($temCustom && $base > 0) ? $soma / $base : null;
+    }
+
+    public function cashbackDoPedido($db, $tenantId, $filialId, int $pedidoId): ?float
+    {
+        return $this->cashbackDosPedidos($db, $tenantId, $filialId, [$pedidoId]);
     }
 
     public function chargeStatus(string $externalOrderId): array

@@ -115,6 +115,9 @@ if (!$pedido) {
     exit;
 }
 
+// GolPay ativo nesta filial? (aparece como forma de pagamento)
+$golpayAtivo = (bool) $db->fetch("SELECT 1 AS ok FROM golpay_config WHERE tenant_id = ? AND filial_id = ? AND ativo = TRUE", [$session->getTenantId(), $filial['id'] ?? 0]);
+
 // Get pagamentos do pedido + quita????es do fiado (sem duplicar)
 $pagamentos = [];
 if ($tenant && $filial) {
@@ -345,18 +348,8 @@ if ($tenant && $filial && $pedido['idmesa']) {
                                     <i class="fas fa-receipt"></i> Emitir NFC-e
                                 </button>
                             </div>
-                            <?php $golpayAtivo = $db->fetch("SELECT 1 AS ok FROM golpay_config WHERE tenant_id = ? AND filial_id = ? AND ativo = TRUE", [$session->getTenantId(), $filial['id'] ?? 0]); ?>
                             <?php if ($golpayAtivo): ?>
-                            <div class="col-md-12 mt-2">
-                                <button class="btn btn-primary btn-lg w-100" onclick="golpayCobrar(<?= (int)$pedido['idpedido'] ?>)">
-                                    <img src="assets/img/golpay-logo.png" alt="" width="24" height="24" style="border-radius:6px;margin-right:.4rem;vertical-align:text-bottom"> Cobrar com GolPay (PIX/FGOL + cashback)
-                                </button>
-                            </div>
-                            <div class="col-md-12 mt-2">
-                                <button class="btn btn-outline-primary w-100" onclick="golpayCashbackManual(<?= (int)$pedido['idpedido'] ?>)">
-                                    <i class="fas fa-gift"></i> Dar cashback GolPay (pagou em dinheiro/maquininha)
-                                </button>
-                            </div>
+                            <div class="col-md-12 mt-2" id="golpay-pendentes"></div>
                             <?php endif; ?>
                         </div>
                         <?php else: ?>
@@ -841,6 +834,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
                             <option value="Cartão Débito">Cartão Débito</option>
                             <option value="Cartão Crédito">Cartão Crédito</option>
                             <option value="PIX">PIX</option>
+                            <?php if ($golpayAtivo): ?><option value="GolPay">GolPay (PIX/FGOL + cashback)</option><?php endif; ?>
                             <option value="FIADO">FIADO</option>
                         </select>
                     </div>
@@ -853,6 +847,17 @@ if ($tenant && $filial && $pedido['idmesa']) {
                            </div>
                            <small class="text-muted">Informe o valor que deseja pagar agora (pode ser parcial)</small>
                        </div>
+                    <?php if ($golpayAtivo): ?>
+                    <div class="mb-3" id="golpayCashbackBox">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="golpayCashbackCheck">
+                            <label class="form-check-label" for="golpayCashbackCheck">
+                                <img src="assets/img/golpay-logo.png" alt="" width="18" height="18" style="border-radius:4px;vertical-align:text-bottom"> Cliente tem GolPay: dar cashback sobre este valor
+                            </label>
+                        </div>
+                        <small class="text-muted">Para pagamento em dinheiro, cartão etc. Usa o telefone do cliente informado abaixo.</small>
+                    </div>
+                    <?php endif; ?>
                     <div id="pixFaturaButtonContainerMesa" class="mb-3" style="display: none;">
                         <button type="button" class="btn btn-success w-100" onclick="gerarFaturaPixMesa()">
                             <i class="fas fa-qrcode me-2"></i>Gerar Fatura de Pagamento por PIX
@@ -928,6 +933,17 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         return false;
                     }
                     
+                    // GolPay: o desconto precisa estar salvo antes; cashback exige o telefone do cliente.
+                    if (formaPagamento === 'GolPay' && valorDesconto > 0) {
+                        Swal.showValidationMessage('Com GolPay, salve o desconto antes (ícone de salvar) e deixe o campo de desconto em 0.');
+                        return false;
+                    }
+                    const golpayCashback = formaPagamento !== 'GolPay' && !!(document.getElementById('golpayCashbackCheck') && document.getElementById('golpayCashbackCheck').checked);
+                    if (golpayCashback && (telefoneCliente || '').replace(/\D/g, '').length < 10) {
+                        Swal.showValidationMessage('Informe o telefone do cliente (com DDD) para dar o cashback GolPay');
+                        return false;
+                    }
+
                     // Validação específica para FIADO
                     if (formaPagamento === 'FIADO') {
                         if (!nomeCliente || nomeCliente.trim() === '') {
@@ -940,11 +956,11 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         }
                     }
                     
-                    return { formaPagamento, valorPagar, valorDesconto, tipoDesconto, nomeCliente, telefoneCliente, descricao, saldoComDesconto };
+                    return { formaPagamento, valorPagar, valorDesconto, tipoDesconto, nomeCliente, telefoneCliente, descricao, saldoComDesconto, golpayCashback };
                 }
             }).then((result) => {
                 if (result.isConfirmed) {
-                    registrarPagamentoMesa(result.value);
+                    processarPagamento('mesa', result.value);
                 }
             });
         }
@@ -1397,6 +1413,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
                             <option value="Cartão Débito">Cartão Débito</option>
                             <option value="Cartão Crédito">Cartão Crédito</option>
                             <option value="PIX">PIX</option>
+                            <?php if ($golpayAtivo): ?><option value="GolPay">GolPay (PIX/FGOL + cashback)</option><?php endif; ?>
                             <option value="FIADO">FIADO</option>
                         </select>
                     </div>
@@ -1409,6 +1426,17 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         </div>
                         <small class="text-muted">Informe o valor que deseja pagar agora (pode ser parcial)</small>
                     </div>
+                    <?php if ($golpayAtivo): ?>
+                    <div class="mb-3" id="golpayCashbackBox">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="golpayCashbackCheck">
+                            <label class="form-check-label" for="golpayCashbackCheck">
+                                <img src="assets/img/golpay-logo.png" alt="" width="18" height="18" style="border-radius:4px;vertical-align:text-bottom"> Cliente tem GolPay: dar cashback sobre este valor
+                            </label>
+                        </div>
+                        <small class="text-muted">Para pagamento em dinheiro, cartão etc. Usa o telefone do cliente informado abaixo.</small>
+                    </div>
+                    <?php endif; ?>
                     <div id="pixFaturaButtonContainer" class="mb-3" style="display: none;">
                         <button type="button" class="btn btn-success w-100" onclick="gerarFaturaPix()">
                             <i class="fas fa-qrcode me-2"></i>Gerar Fatura de Pagamento por PIX
@@ -1484,6 +1512,17 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         return false;
                     }
                     
+                    // GolPay: o desconto precisa estar salvo antes; cashback exige o telefone do cliente.
+                    if (formaPagamento === 'GolPay' && valorDesconto > 0) {
+                        Swal.showValidationMessage('Com GolPay, salve o desconto antes (ícone de salvar) e deixe o campo de desconto em 0.');
+                        return false;
+                    }
+                    const golpayCashback = formaPagamento !== 'GolPay' && !!(document.getElementById('golpayCashbackCheck') && document.getElementById('golpayCashbackCheck').checked);
+                    if (golpayCashback && (telefoneCliente || '').replace(/\D/g, '').length < 10) {
+                        Swal.showValidationMessage('Informe o telefone do cliente (com DDD) para dar o cashback GolPay');
+                        return false;
+                    }
+
                     // Validação específica para FIADO
                     if (formaPagamento === 'FIADO') {
                         if (!nomeCliente || nomeCliente.trim() === '') {
@@ -1503,12 +1542,13 @@ if ($tenant && $filial && $pedido['idmesa']) {
                         tipoDesconto,
                         nomeCliente,
                         telefoneCliente,
-                        descricao
+                        descricao,
+                        golpayCashback
                     };
                 }
             }).then((result) => {
                 if (result.isConfirmed) {
-                    registrarPagamento(result.value);
+                    processarPagamento('pedido', result.value);
                 }
             });
         }
@@ -2166,56 +2206,120 @@ if ($tenant && $filial && $pedido['idmesa']) {
 </script>
     <script>
 
-    // Cashback GolPay para venda em dinheiro/maquininha: telefone do cliente, código por WhatsApp (cliente novo) e compra de FGOL se faltar saldo.
-    async function golpayCashbackManual(pedidoId, otp) {
-        let phone = window._golpayPhone;
-        if (!phone) {
-            const r = await Swal.fire({ title: 'Cashback GolPay', input: 'tel', inputLabel: 'Telefone do cliente (com DDD)', inputPlaceholder: '(54) 99999-9999', showCancelButton: true, confirmButtonText: 'Continuar' });
-            if (!r.isConfirmed || !r.value) return;
-            phone = window._golpayPhone = r.value;
-        }
-        const fd = new FormData(); fd.append('pedido_id', pedidoId); fd.append('phone', phone); if (otp) fd.append('otp', otp);
-        const d = await fetch('mvc/ajax/golpay.php?action=manualCashback', { method: 'POST', body: fd }).then(r => r.json());
-        if (d.success) { window._golpayPhone = null; Swal.fire('Cashback registrado!', 'O cliente recebeu o cashback no GolPay. Agora feche o pedido normalmente.', 'success'); return; }
-        if (d.needsOtp) {
-            const r = await Swal.fire({ title: 'Código do cliente', text: d.error, input: 'text', inputLabel: 'Código recebido por WhatsApp', showCancelButton: true, confirmButtonText: 'Confirmar' });
-            if (r.isConfirmed && r.value) return golpayCashbackManual(pedidoId, r.value);
-            window._golpayPhone = null; return;
-        }
-        if (d.needsRecharge) {
-            const falta = d.shortfallBrl ? ' Faltam cerca de R$ ' + Number(d.shortfallBrl).toFixed(2).replace('.', ',') + '.' : '';
-            const r = await Swal.fire({ title: 'FGOL insuficiente', text: 'Seu saldo de FGOL no GolPay não cobre o cashback desta venda.' + falta + ' Compre FGOL por PIX e volte para tentar de novo.', icon: 'warning', showCancelButton: true, showDenyButton: true, confirmButtonText: 'Comprar FGOL', denyButtonText: 'Já comprei, tentar de novo', cancelButtonText: 'Fechar' });
-            if (r.isConfirmed && d.rechargeUrl) { window.open(d.rechargeUrl, '_blank', 'noopener'); }
-            if (r.isDenied) return golpayCashbackManual(pedidoId, otp);
-            return;
-        }
-        window._golpayPhone = null;
-        Swal.fire('GolPay', d.error || 'Falha ao registrar o cashback', 'error');
+    // ===== GolPay como forma de pagamento (valor parcial, por pedido ou por mesa) =====
+    const GOLPAY_URL = 'mvc/ajax/golpay.php';
+    const GOLPAY_PEDIDO = <?= (int) $pedido['idpedido'] ?>;
+    const GOLPAY_MESA = '<?= htmlspecialchars((string) ($pedido['idmesa'] ?? ''), ENT_QUOTES) ?>';
+    const gpBrl = v => 'R$ ' + Number(v || 0).toFixed(2).replace('.', ',');
+    const gpEsc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    // Balcão/delivery (mesa 999) não é uma mesa de verdade: nesse caso o GolPay cobra o próprio pedido.
+    function golpayEscopo(escopo) { return escopo === 'mesa' && GOLPAY_MESA && GOLPAY_MESA !== '999' ? 'mesa' : 'pedido'; }
+    function gpAlvo(escopo) {
+        const fd = new FormData();
+        if (escopo === 'mesa') fd.append('mesa_id', GOLPAY_MESA); else fd.append('pedido_id', GOLPAY_PEDIDO);
+        return fd;
     }
-    // GolPay: mostra o QR, acompanha o pagamento e recarrega quando o pedido é baixado.
-    async function golpayCobrar(pedidoId) {
-        const fd = new FormData(); fd.append('pedido_id', pedidoId);
-        const d = await fetch('mvc/ajax/golpay.php?action=createCharge', { method: 'POST', body: fd }).then(r => r.json());
-        if (!d.success) { Swal.fire('GolPay', d.error || 'Falha ao gerar cobrança', 'error'); return; }
+    // Ponto único: GolPay recebe pelo app; as demais formas seguem o fluxo de sempre (com cashback opcional antes).
+    async function processarPagamento(escopo, dados) {
+        if (dados.formaPagamento === 'GolPay') return golpayReceber(escopo, dados);
+        if (dados.golpayCashback && !(await golpayCashback(escopo, dados))) return;
+        return escopo === 'mesa' ? registrarPagamentoMesa(dados) : registrarPagamento(dados);
+    }
+    // Cashback para quem pagou em dinheiro/cartão: calculado sobre o VALOR pago, com o percentual das categorias.
+    // Devolve true para seguir com o lançamento do pagamento.
+    async function golpayCashback(escopo, dados, otp) {
+        escopo = golpayEscopo(escopo);
+        for (;;) {
+            const fd = gpAlvo(escopo);
+            fd.append('valor', dados.valorPagar); fd.append('phone', dados.telefoneCliente); if (otp) fd.append('otp', otp);
+            let d;
+            try { d = await fetch(GOLPAY_URL + '?action=manualCashback', { method: 'POST', body: fd }).then(r => r.json()); }
+            catch (e) { d = { success: false, error: 'Sem conexão com o servidor' }; }
+            if (d.success) {
+                await Swal.fire({ icon: 'success', title: 'Cashback GolPay concedido', text: 'Cashback sobre ' + gpBrl(d.valor) + ' enviado ao cliente.', timer: 1600, showConfirmButton: false });
+                return true;
+            }
+            if (d.needsOtp) {
+                const r = await Swal.fire({ title: 'Código do cliente', text: d.error, input: 'text', inputLabel: 'Código recebido por WhatsApp', showCancelButton: true, confirmButtonText: 'Confirmar', cancelButtonText: 'Registrar sem cashback' });
+                if (r.isConfirmed && r.value) { otp = r.value; continue; }
+                return true;
+            }
+            if (d.needsRecharge) {
+                const falta = d.shortfallBrl ? ' Faltam cerca de ' + gpBrl(d.shortfallBrl) + '.' : '';
+                const r = await Swal.fire({ title: 'FGOL insuficiente', text: 'Seu saldo de FGOL no GolPay não cobre o cashback desta venda.' + falta + ' Compre FGOL por PIX e tente de novo.', icon: 'warning', showCancelButton: true, showDenyButton: true, confirmButtonText: 'Comprar FGOL', denyButtonText: 'Já comprei, tentar de novo', cancelButtonText: 'Registrar sem cashback' });
+                if (r.isConfirmed) { if (d.rechargeUrl) window.open(d.rechargeUrl, '_blank', 'noopener'); continue; }
+                if (r.isDenied) continue;
+                return true;
+            }
+            const r = await Swal.fire({ icon: 'error', title: 'Cashback GolPay não concedido', text: d.error || 'Falha ao registrar o cashback', showCancelButton: true, confirmButtonText: 'Registrar o pagamento mesmo assim', cancelButtonText: 'Cancelar' });
+            return r.isConfirmed;
+        }
+    }
+    // Recebimento pelo GolPay de um valor (parcial ou total) do pedido/mesa: QR, acompanha e lança o pagamento.
+    async function golpayReceber(escopo, dados) {
+        escopo = golpayEscopo(escopo);
+        const fd = gpAlvo(escopo);
+        fd.append('valor', dados.valorPagar); fd.append('nome_cliente', dados.nomeCliente || ''); fd.append('telefone_cliente', dados.telefoneCliente || '');
+        let d;
+        try { d = await fetch(GOLPAY_URL + '?action=createCharge', { method: 'POST', body: fd }).then(r => r.json()); }
+        catch (e) { d = { success: false, error: 'Sem conexão com o servidor' }; }
+        if (!d.success) { Swal.fire('GolPay', d.error || 'Falha ao gerar a cobrança', 'error'); return; }
         let ativo = true;
         Swal.fire({
             title: 'Cliente: escaneie no app GolPay',
             imageUrl: 'assets/img/golpay-logo.png', imageWidth: 56, imageHeight: 56, imageAlt: 'GolPay',
-            html: '<img src="' + d.qrPngBase64 + '" style="width:260px;max-width:100%"><p class="mt-2">Total: <strong>R$ ' + Number(d.valor).toFixed(2).replace('.', ',') + '</strong></p><p class="text-muted" id="golpay-msg">Aguardando pagamento...</p>',
+            html: '<img src="' + gpEsc(d.qrPngBase64) + '" style="width:260px;max-width:100%"><p class="mt-2">Valor desta cobrança: <strong>' + gpBrl(d.valor) + '</strong></p><p class="text-muted" id="golpay-msg">Aguardando pagamento...</p>',
             showConfirmButton: false, showCancelButton: true, cancelButtonText: 'Fechar', allowOutsideClick: false,
             willClose: () => { ativo = false; }
         });
         const tick = async () => {
             if (!ativo) return;
             try {
-                const s = await fetch('mvc/ajax/golpay.php?action=status&external_order_id=' + encodeURIComponent(d.externalOrderId)).then(r => r.json());
-                if (s.status === 'PAID') { ativo = false; await Swal.fire('Pago!', 'Pagamento confirmado pelo GolPay.', 'success'); location.reload(); return; }
+                const s = await fetch(GOLPAY_URL + '?action=status&external_order_id=' + encodeURIComponent(d.externalOrderId)).then(r => r.json());
+                if (s.status === 'PAID') { ativo = false; return golpayConfirmado(escopo, s, d.externalOrderId); }
                 if (s.status === 'EXPIRED' || s.status === 'CANCELLED') { ativo = false; Swal.fire('GolPay', 'Cobrança expirada. Gere outra.', 'warning'); return; }
             } catch (e) {}
             setTimeout(tick, 3000);
         };
         setTimeout(tick, 3000);
     }
+    async function golpayConfirmado(escopo, s, ext) {
+        if (s.registrado) {
+            const r = s.resultado || {};
+            const fechado = escopo === 'mesa' ? !!r.mesa_liberada : !!r.quitado;
+            const saldo = escopo === 'mesa' ? r.saldo_restante : r.saldo;
+            await Swal.fire({
+                icon: 'success',
+                title: fechado ? (escopo === 'mesa' ? 'Mesa fechada!' : 'Pedido fechado!') : 'Pagamento GolPay registrado!',
+                html: fechado ? 'Pagamento confirmado pelo GolPay.' : 'Saldo restante: <strong>' + gpBrl(saldo) + '</strong>',
+                confirmButtonText: 'Continuar'
+            });
+            location.reload(); return;
+        }
+        const x = await Swal.fire({
+            icon: 'warning', title: 'Pago no GolPay, falta lançar',
+            html: 'O GolPay confirmou o pagamento, mas ele não foi lançado no pedido: <strong>' + gpEsc(s.erro || 'erro desconhecido') + '</strong>.<br>Confira o pedido e tente lançar de novo, ou registre manualmente com a forma GolPay.',
+            showCancelButton: true, confirmButtonText: 'Tentar lançar de novo', cancelButtonText: 'Fechar'
+        });
+        if (x.isConfirmed) golpayLancar(ext); else location.reload();
+    }
+    async function golpayLancar(ext) {
+        const fd = new FormData(); fd.append('external_order_id', ext);
+        const d = await fetch(GOLPAY_URL + '?action=lancar', { method: 'POST', body: fd }).then(r => r.json()).catch(() => ({ registrado: false, erro: 'Sem conexão com o servidor' }));
+        if (d.registrado) { await Swal.fire('Lançado!', 'Pagamento GolPay registrado no pedido.', 'success'); location.reload(); }
+        else Swal.fire('Não foi possível lançar', gpEsc(d.erro || 'Erro desconhecido'), 'error');
+    }
+    // Rede de segurança: pagamentos já confirmados no GolPay que ainda não entraram no pedido.
+    document.addEventListener('DOMContentLoaded', async () => {
+        const box = document.getElementById('golpay-pendentes');
+        if (!box) return;
+        try {
+            const q = GOLPAY_MESA && GOLPAY_MESA !== '999' ? '&mesa_id=' + encodeURIComponent(GOLPAY_MESA) : '';
+            const d = await fetch(GOLPAY_URL + '?action=pendentes&pedido_id=' + GOLPAY_PEDIDO + q).then(r => r.json());
+            if (!d.success || !d.pendentes.length) return;
+            box.innerHTML = d.pendentes.map(p => '<div class="alert alert-warning d-flex align-items-center mb-2"><div class="me-auto"><strong>GolPay: ' + gpBrl(p.valor) + ' pago e ainda não lançado.</strong>' + (p.erro_registro ? '<br><small>' + gpEsc(p.erro_registro) + '</small>' : '') + '</div><button class="btn btn-sm btn-warning" onclick="golpayLancar(\'' + gpEsc(p.external_order_id) + '\')">Lançar agora</button></div>').join('');
+        } catch (e) {}
+    });
     </script>
 </body>
 </html>
