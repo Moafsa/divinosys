@@ -861,6 +861,14 @@ if ($tenant && $filial) {
                     <div class="mb-2"><small class="text-muted" id="golpay-status">Verificando...</small></div>
                     <button class="btn btn-success" id="golpay-conectar" onclick="golpayConectar()"><i class="fas fa-link me-2"></i>Conectar com GolPay</button>
                     <button class="btn btn-outline-secondary" id="golpay-desconectar" style="display:none" onclick="golpayDesconectar()">Desconectar</button>
+                    <div id="golpay-cats" style="display:none" class="mt-4">
+                        <hr>
+                        <h6 class="mb-1">Cashback por categoria</h6>
+                        <p class="text-muted small mb-2">Deixe em branco para usar o percentual padrão (<span id="golpay-padrao">—</span>%). Em pedidos com várias categorias o cashback é a média ponderada pelo valor de cada item. Máximo de 30%.</p>
+                        <div id="golpay-cats-lista"></div>
+                        <button class="btn btn-sm btn-success mt-2" onclick="golpaySalvarCategorias()"><i class="fas fa-save me-1"></i>Salvar percentuais</button>
+                        <span class="small ms-2" id="golpay-cats-msg"></span>
+                    </div>
                 </div>
                 <script>
                 (function () {
@@ -873,8 +881,35 @@ if ($tenant && $filial) {
                             st.textContent = on ? 'Conectado a ' + (d.config.establishment_name || 'GolPay') : 'Não conectado.';
                             document.getElementById('golpay-desconectar').style.display = on ? '' : 'none';
                             document.getElementById('golpay-conectar').textContent = on ? 'Reconectar' : 'Conectar com GolPay';
+                            if (on) carregarCategorias(); else document.getElementById('golpay-cats').style.display = 'none';
                         }).catch(() => { st.textContent = ''; });
                     }
+                    async function carregarCategorias() {
+                        const d = await fetch(url + '?action=getCategorias').then(r => r.json());
+                        if (!d.success) return;
+                        document.getElementById('golpay-padrao').textContent = d.padrao ?? '—';
+                        const box = document.getElementById('golpay-cats-lista');
+                        box.innerHTML = '';
+                        d.categorias.forEach(c => {
+                            const row = document.createElement('div');
+                            row.className = 'd-flex align-items-center mb-1';
+                            const nome = document.createElement('span'); nome.style.flex = '1'; nome.textContent = c.nome;
+                            const inp = document.createElement('input'); inp.type = 'number'; inp.min = '0'; inp.max = '30'; inp.step = '0.5';
+                            inp.className = 'form-control form-control-sm'; inp.style.width = '90px'; inp.dataset.cat = c.id; inp.placeholder = d.padrao ?? '';
+                            inp.value = c.percentual ?? '';
+                            const pc = document.createElement('span'); pc.className = 'ms-1'; pc.textContent = '%';
+                            row.append(nome, inp, pc); box.appendChild(row);
+                        });
+                        document.getElementById('golpay-cats').style.display = '';
+                    }
+                    window.golpaySalvarCategorias = async function () {
+                        const dados = {};
+                        document.querySelectorAll('#golpay-cats-lista input').forEach(i => { dados[i.dataset.cat] = i.value; });
+                        const fd = new FormData(); fd.append('categorias', JSON.stringify(dados));
+                        const d = await fetch(url + '?action=saveCategorias', { method: 'POST', body: fd }).then(r => r.json());
+                        const m = document.getElementById('golpay-cats-msg');
+                        m.textContent = d.success ? 'Salvo!' : 'Erro: ' + d.error;
+                    };
                     if (q.get('golpay') === 'erro') alert('GolPay: ' + (q.get('golpay_msg') || 'não foi possível conectar.'));
                     atualizar();
                     window.golpayConectar = async function () {

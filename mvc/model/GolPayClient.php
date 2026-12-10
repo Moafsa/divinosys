@@ -113,9 +113,44 @@ class GolPayClient
 
     public function me(): array { return $this->request('GET', '/me'); }
 
-    public function createCharge(string $externalOrderId, float $amount): array
+    public function createCharge(string $externalOrderId, float $amount, ?float $cashbackFraction = null): array
     {
-        return $this->request('POST', '/charges', ['externalOrderId' => $externalOrderId, 'amount' => round($amount, 2), 'source' => 'DIVINOSYS']);
+        $body = ['externalOrderId' => $externalOrderId, 'amount' => round($amount, 2), 'source' => 'DIVINOSYS'];
+        if ($cashbackFraction !== null) $body['cashbackPercent'] = round($cashbackFraction, 4);
+        return $this->request('POST', '/charges', $body);
+    }
+
+    /**
+     * Cashback ponderado do pedido pelas categorias configuradas (fração 0-1), ou null se
+     * nenhuma categoria do pedido tem percentual próprio (usa o padrão do GolPay).
+     */
+    public function cashbackDoPedido($db, $tenantId, $filialId, int $pedidoId): ?float
+    {
+        $rows = $db->fetchAll(
+            "SELECT pr.categoria_id, SUM(pi.valor_total) AS total
+               FROM pedido_itens pi
+               LEFT JOIN produtos pr ON pr.id = pi.produto_id AND pr.tenant_id = pi.tenant_id AND pr.filial_id = pi.filial_id
+              WHERE pi.pedido_id = ? AND pi.tenant_id = ? AND pi.filial_id = ?
+              GROUP BY pr.categoria_id",
+            [$pedidoId, $tenantId, $filialId]
+        );
+        $custom = [];
+        foreach ($db->fetchAll("SELECT categoria_id, percentual FROM golpay_cashback_categoria WHERE tenant_id = ? AND filial_id = ?", [$tenantId, $filialId]) as $c) {
+            $custom[(int) $c['categoria_id']] = (float) $c['percentual'];
+        }
+        $temCustom = false; $soma = 0.0; $base = 0.0; $padrao = null;
+        foreach ($rows as $r) {
+            $valor = (float) $r['total'];
+            if ($valor <= 0) continue;
+            $cat = $r['categoria_id'] !== null ? (int) $r['categoria_id'] : 0;
+            if (isset($custom[$cat])) { $pct = $custom[$cat] / 100.0; $temCustom = true; }
+            else {
+                if ($padrao === null) $padrao = (float) ($this->me()['cashbackPercent'] ?? 0);
+                $pct = $padrao;
+            }
+            $soma += $valor * $pct; $base += $valor;
+        }
+        return ($temCustom && $base > 0) ? $soma / $base : null;
     }
 
     public function chargeStatus(string $externalOrderId): array
