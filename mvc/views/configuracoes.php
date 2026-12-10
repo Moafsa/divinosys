@@ -119,17 +119,32 @@ if ($tenant && $filial) {
             margin-bottom: 2rem;
         }
         
+        /* Seções recolhíveis: fechadas ao carregar, abrem ao clicar no título.
+           O recolhimento só vale quando o JS marcou a página (.cc-js), então sem JS tudo continua visível. */
+        .cc-js .config-card > h5:first-child { cursor: pointer; user-select: none; display: flex; align-items: center; gap: .25rem; }
+        .cc-js .config-card > h5:first-child::after {
+            content: ''; margin-left: auto; width: .5rem; height: .5rem; flex: 0 0 auto;
+            border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+            transform: rotate(45deg); transition: transform .2s; opacity: .55;
+        }
+        .cc-js .config-card.cc-open > h5:first-child::after { transform: rotate(-135deg); }
+        .cc-js .config-card > h5:first-child:hover::after { opacity: 1; }
+        .cc-js .config-card > h5:first-child:focus-visible { outline: 2px solid var(--primary-color, #6f42c1); outline-offset: 4px; border-radius: 6px; }
+        .cc-js .config-card:not(.cc-open) > :not(h5:first-child) { display: none !important; }
+        .cc-js .config-card:not(.cc-open) > h5:first-child { margin-bottom: 0 !important; }
+
         .btn-primary {
             background: var(--primary-color);
             border-color: var(--primary-color);
         }
-        
+
         .btn-primary:hover {
             background: var(--primary-color);
             border-color: var(--primary-color);
             opacity: 0.9;
         }
     </style>
+    <script>document.documentElement.classList.add('cc-js');</script>
 </head>
 <body>
     <div class="container-fluid">
@@ -856,7 +871,7 @@ if ($tenant && $filial) {
 
                 <!-- Integração GolPay (PIX + FGOL, cashback automático) -->
                 <div class="config-card" id="golpay-card">
-                    <h5 class="mb-3"><i class="fas fa-qrcode me-2"></i>GolPay — pagamento com cashback</h5>
+                    <h5 class="mb-3"><img src="assets/img/golpay-logo.png" alt="GolPay" width="28" height="28" style="border-radius:7px;margin-right:.5rem;vertical-align:middle">GolPay — pagamento com cashback</h5>
                     <p class="text-muted mb-3">Receba por PIX/FGOL via QR Code no fechamento do pedido. O cliente ganha cashback automático e o pedido é baixado sozinho quando o pagamento cai. Você entra na sua conta GolPay e autoriza; nenhuma senha ou chave passa por aqui.</p>
                     <div class="mb-2"><small class="text-muted" id="golpay-status">Verificando...</small></div>
                     <button class="btn btn-success" id="golpay-conectar" onclick="golpayConectar()"><i class="fas fa-link me-2"></i>Conectar com GolPay</button>
@@ -877,9 +892,32 @@ if ($tenant && $filial) {
                     }
                     if (q.get('golpay') === 'erro') alert('GolPay: ' + (q.get('golpay_msg') || 'não foi possível conectar.'));
                     atualizar();
+                    let espera = null;
+                    // Depois de abrir o GolPay em outra guia, confere o status até concluir (ou a guia fechar / 10 min).
+                    function aguardarConexao(guia) {
+                        clearInterval(espera);
+                        const limite = Date.now() + 10 * 60 * 1000;
+                        espera = setInterval(async () => {
+                            try {
+                                const d = await fetch(url + '?action=getConfig').then(r => r.json());
+                                if (d.configured && d.config.ativo) { clearInterval(espera); atualizar(); return; }
+                            } catch (e) {}
+                            if (Date.now() > limite || (guia && guia.closed)) clearInterval(espera);
+                        }, 3000);
+                    }
                     window.golpayConectar = async function () {
-                        const d = await fetch(url + '?action=connectUrl').then(r => r.json());
-                        if (d.success) location.href = d.url; else alert('GolPay: ' + d.error);
+                        // A guia precisa ser aberta já no clique (depois do fetch o navegador bloquearia o pop-up).
+                        const guia = window.open('', '_blank');
+                        if (guia) { try { guia.opener = null; guia.document.title = 'GolPay'; guia.document.body.innerHTML = '<p style="font:16px sans-serif;padding:2rem">Abrindo o GolPay…</p>'; } catch (e) {} }
+                        try {
+                            const d = await fetch(url + '?action=connectUrl').then(r => r.json());
+                            if (!d.success) { if (guia) guia.close(); alert('GolPay: ' + d.error); return; }
+                            if (guia) { guia.location.href = d.url; aguardarConexao(guia); }
+                            else location.href = d.url; // pop-up bloqueado: segue na mesma guia
+                        } catch (e) {
+                            if (guia) guia.close();
+                            alert('GolPay: não foi possível iniciar a conexão.');
+                        }
                     };
                     window.golpayDesconectar = async function () {
                         if (!confirm('Desconectar o GolPay? Os pedidos deixam de poder ser cobrados por QR.')) return;
@@ -4168,6 +4206,42 @@ if ($tenant && $filial) {
             </div>
         </div>
     </div>
+    <script>
+    // Seções de Configurações recolhíveis (todas fechadas ao abrir a tela).
+    (function () {
+        function alterna(card, abrir) {
+            var aberto = abrir === undefined ? !card.classList.contains('cc-open') : abrir;
+            card.classList.toggle('cc-open', aberto);
+            card.firstElementChild.setAttribute('aria-expanded', aberto ? 'true' : 'false');
+        }
+        var cards = [].filter.call(document.querySelectorAll('.config-card'), function (c) {
+            return c.firstElementChild && c.firstElementChild.tagName === 'H5';
+        });
+        cards.forEach(function (card) {
+            var h = card.firstElementChild;
+            h.setAttribute('role', 'button');
+            h.setAttribute('tabindex', '0');
+            h.setAttribute('aria-expanded', 'false');
+            h.addEventListener('click', function (e) {
+                if (e.target.closest('a,button,input,select')) return;
+                alterna(card);
+            });
+            h.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); alterna(card); }
+            });
+        });
+        // Abre a seção certa quando a página é aberta com um destino: ?golpay=ok|erro ou #id (dentro de uma seção).
+        var alvo = null;
+        if (/[?&]golpay=/.test(location.search)) alvo = document.getElementById('golpay-card');
+        else if (location.hash.length > 1) {
+            try { var el = document.querySelector(location.hash); alvo = el && el.closest('.config-card'); } catch (e) {}
+        }
+        if (alvo && cards.indexOf(alvo) !== -1) {
+            alterna(alvo, true);
+            setTimeout(function () { alvo.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 100);
+        }
+    })();
+    </script>
 </body>
 </html>
 

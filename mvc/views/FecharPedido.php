@@ -349,7 +349,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
                             <?php if ($golpayAtivo): ?>
                             <div class="col-md-12 mt-2">
                                 <button class="btn btn-primary btn-lg w-100" onclick="golpayCobrar(<?= (int)$pedido['idpedido'] ?>)">
-                                    <i class="fas fa-qrcode"></i> Cobrar com GolPay (PIX/FGOL + cashback)
+                                    <img src="assets/img/golpay-logo.png" alt="" width="24" height="24" style="border-radius:6px;margin-right:.4rem;vertical-align:text-bottom"> Cobrar com GolPay (PIX/FGOL + cashback)
                                 </button>
                             </div>
                             <div class="col-md-12 mt-2">
@@ -2200,6 +2200,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
         let ativo = true;
         Swal.fire({
             title: 'Cliente: escaneie no app GolPay',
+            imageUrl: 'assets/img/golpay-logo.png', imageWidth: 56, imageHeight: 56, imageAlt: 'GolPay',
             html: '<img src="' + d.qrPngBase64 + '" style="width:260px;max-width:100%"><p class="mt-2">Total: <strong>R$ ' + Number(d.valor).toFixed(2).replace('.', ',') + '</strong></p><p class="text-muted" id="golpay-msg">Aguardando pagamento...</p>',
             showConfirmButton: false, showCancelButton: true, cancelButtonText: 'Fechar', allowOutsideClick: false,
             willClose: () => { ativo = false; }
