@@ -352,6 +352,11 @@ if ($tenant && $filial && $pedido['idmesa']) {
                                     <i class="fas fa-qrcode"></i> Cobrar com GolPay (PIX/FGOL + cashback)
                                 </button>
                             </div>
+                            <div class="col-md-12 mt-2">
+                                <button class="btn btn-outline-primary w-100" onclick="golpayCashbackManual(<?= (int)$pedido['idpedido'] ?>)">
+                                    <i class="fas fa-gift"></i> Dar cashback GolPay (pagou em dinheiro/maquininha)
+                                </button>
+                            </div>
                             <?php endif; ?>
                         </div>
                         <?php else: ?>
@@ -2160,6 +2165,33 @@ if ($tenant && $filial && $pedido['idmesa']) {
 })();
 </script>
     <script>
+
+    // Cashback GolPay para venda em dinheiro/maquininha: telefone do cliente, código por WhatsApp (cliente novo) e compra de FGOL se faltar saldo.
+    async function golpayCashbackManual(pedidoId, otp) {
+        let phone = window._golpayPhone;
+        if (!phone) {
+            const r = await Swal.fire({ title: 'Cashback GolPay', input: 'tel', inputLabel: 'Telefone do cliente (com DDD)', inputPlaceholder: '(54) 99999-9999', showCancelButton: true, confirmButtonText: 'Continuar' });
+            if (!r.isConfirmed || !r.value) return;
+            phone = window._golpayPhone = r.value;
+        }
+        const fd = new FormData(); fd.append('pedido_id', pedidoId); fd.append('phone', phone); if (otp) fd.append('otp', otp);
+        const d = await fetch('mvc/ajax/golpay.php?action=manualCashback', { method: 'POST', body: fd }).then(r => r.json());
+        if (d.success) { window._golpayPhone = null; Swal.fire('Cashback registrado!', 'O cliente recebeu o cashback no GolPay. Agora feche o pedido normalmente.', 'success'); return; }
+        if (d.needsOtp) {
+            const r = await Swal.fire({ title: 'Código do cliente', text: d.error, input: 'text', inputLabel: 'Código recebido por WhatsApp', showCancelButton: true, confirmButtonText: 'Confirmar' });
+            if (r.isConfirmed && r.value) return golpayCashbackManual(pedidoId, r.value);
+            window._golpayPhone = null; return;
+        }
+        if (d.needsRecharge) {
+            const falta = d.shortfallBrl ? ' Faltam cerca de R$ ' + Number(d.shortfallBrl).toFixed(2).replace('.', ',') + '.' : '';
+            const r = await Swal.fire({ title: 'FGOL insuficiente', text: 'Seu saldo de FGOL no GolPay não cobre o cashback desta venda.' + falta + ' Compre FGOL por PIX e volte para tentar de novo.', icon: 'warning', showCancelButton: true, showDenyButton: true, confirmButtonText: 'Comprar FGOL', denyButtonText: 'Já comprei, tentar de novo', cancelButtonText: 'Fechar' });
+            if (r.isConfirmed && d.rechargeUrl) { window.open(d.rechargeUrl, '_blank', 'noopener'); }
+            if (r.isDenied) return golpayCashbackManual(pedidoId, otp);
+            return;
+        }
+        window._golpayPhone = null;
+        Swal.fire('GolPay', d.error || 'Falha ao registrar o cashback', 'error');
+    }
     // GolPay: mostra o QR, acompanha o pagamento e recarrega quando o pedido é baixado.
     async function golpayCobrar(pedidoId) {
         const fd = new FormData(); fd.append('pedido_id', pedidoId);

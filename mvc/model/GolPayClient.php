@@ -98,6 +98,19 @@ class GolPayClient
 
     public function disconnect(): array { return $this->request('POST', '/disconnect'); }
 
+    /** Baixa manual (dinheiro/maquininha): devolve [httpCode, json] sem lançar exceção (precisa de needsOtp/needsRecharge). */
+    public function settleManual(string $externalOrderId, array $payer): array
+    {
+        $ch = curl_init($this->baseUrl . '/partner/v1/charges/' . rawurlencode($externalOrderId) . '/settle-manual');
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-GolPay-Key: ' . $this->apiKey],
+            CURLOPT_POSTFIELDS => json_encode($payer),
+        ]);
+        $res = curl_exec($ch); $http = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        return [$http, json_decode((string) $res, true) ?: []];
+    }
+
     public function me(): array { return $this->request('GET', '/me'); }
 
     public function createCharge(string $externalOrderId, float $amount): array
