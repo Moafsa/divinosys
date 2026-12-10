@@ -27,7 +27,7 @@ function golpayEnsureCharge($db, $client, $tenantId, $filialId, int $pedidoId): 
     $valor = round((float) $pedido['valor_total'] - (float) ($pedido['valor_pago'] ?? 0), 2);
     if ($valor <= 0) out(['success' => false, 'error' => 'Pedido sem saldo a cobrar'], 400);
     $ext = "dv-{$tenantId}-{$filialId}-{$pedidoId}";
-    $charge = $client->createCharge($ext, $valor);
+    $charge = $client->createCharge($ext, $valor, $client->cashbackDoPedido($db, $tenantId, $filialId, $pedidoId));
     $db->query(
         "INSERT INTO golpay_cobrancas (tenant_id, filial_id, pedido_id, external_order_id, golpay_charge_id, valor, status)
          VALUES (?, ?, ?, ?, ?, ?, 'AWAITING_SCAN')
@@ -86,6 +86,35 @@ try {
                 [$tenantId, $filialId, GolPayClient::encrypt($apiKey), $secretEnc, $baseUrlDefault, $me['name'] ?? null]
             );
             out(['success' => true, 'establishment' => $me['name'] ?? null, 'cashbackPercent' => $me['cashbackPercent'] ?? null, 'webhook' => $secretEnc !== null]);
+        }
+        case 'getCategorias': {
+            $cats = $db->fetchAll("SELECT c.id, c.nome, g.percentual FROM categorias c LEFT JOIN golpay_cashback_categoria g ON g.categoria_id = c.id AND g.tenant_id = c.tenant_id AND g.filial_id = ? WHERE c.tenant_id = ? AND (c.filial_id = ? OR c.filial_id IS NULL) ORDER BY c.nome", [$filialId, $tenantId, $filialId]);
+            $padrao = null;
+            $client = GolPayClient::forTenant($db, $tenantId, $filialId);
+            if ($client) { try { $padrao = round(((float) ($client->me()['cashbackPercent'] ?? 0)) * 100, 2); } catch (\Throwable $e) {} }
+            out(['success' => true, 'padrao' => $padrao, 'categorias' => $cats]);
+        }
+        case 'saveCategorias': {
+            if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores'], 403);
+            $dados = json_decode($_POST['categorias'] ?? '[]', true);
+            if (!is_array($dados)) out(['success' => false, 'error' => 'Dados inválidos'], 400);
+            foreach ($dados as $catId => $pct) {
+                $catId = (int) $catId;
+                $dono = $db->fetch("SELECT id FROM categorias WHERE id = ? AND tenant_id = ?", [$catId, $tenantId]);
+                if (!$dono) continue; // nunca grava categoria de outro tenant
+                if ($pct === '' || $pct === null) {
+                    $db->query("DELETE FROM golpay_cashback_categoria WHERE tenant_id = ? AND filial_id = ? AND categoria_id = ?", [$tenantId, $filialId, $catId]);
+                    continue;
+                }
+                $v = (float) str_replace(',', '.', (string) $pct);
+                if ($v < 0 || $v > 30) out(['success' => false, 'error' => 'O cashback deve ficar entre 0% e 30%'], 400);
+                $db->query(
+                    "INSERT INTO golpay_cashback_categoria (tenant_id, filial_id, categoria_id, percentual, updated_at) VALUES (?, ?, ?, ?, NOW())
+                     ON CONFLICT (tenant_id, filial_id, categoria_id) DO UPDATE SET percentual = EXCLUDED.percentual, updated_at = NOW()",
+                    [$tenantId, $filialId, $catId, $v]
+                );
+            }
+            out(['success' => true]);
         }
         case 'disable': {
             if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores'], 403);
