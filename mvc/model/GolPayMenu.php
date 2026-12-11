@@ -39,6 +39,40 @@ class GolPayMenu
         return (bool) $db->fetch("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'produtos' AND column_name = 'exibir_cardapio_online' LIMIT 1");
     }
 
+    /** Informa ao GolPay a logo e o endereço do cardápio online da filial (a vitrine manda o cliente pedir aqui). */
+    public static function enviarLoja($db, GolPayClient $client, int $tenantId, int $filialId): void
+    {
+        $f = $db->fetch("SELECT logo_url, dominio_cardapio_online FROM filiais WHERE id = ? AND tenant_id = ?", [$filialId, $tenantId]);
+        $logo = self::urlAbsoluta($f['logo_url'] ?? null);
+        if (!$logo) {
+            $t = $db->fetch("SELECT logo_url FROM tenants WHERE id = ?", [$tenantId]);
+            $logo = self::urlAbsoluta($t['logo_url'] ?? null);
+        }
+        $base = rtrim((string) getenv('APP_PUBLIC_URL'), '/');
+        $dominio = trim((string) ($f['dominio_cardapio_online'] ?? ''));
+        $menu = $dominio !== '' ? (preg_match('~^https?://~i', $dominio) ? $dominio : 'https://' . $dominio)
+              : ($base !== '' ? $base . '/index.php?view=cardapio_online&tenant=' . $tenantId . '&filial=' . $filialId : null);
+        $d = [];
+        if ($logo) $d['logoUrl'] = $logo;
+        if ($menu) $d['menuUrl'] = $menu;
+        if ($d) $client->updateStore($d);
+    }
+
+    /** Posição de cada categoria no cardápio online (mesma regra dele: ordem definida pelo dono, depois Z–A). */
+    private static function ordemSecoes($db, int $tenantId, int $filialId): array
+    {
+        static $cache = [];
+        $k = $tenantId . ':' . $filialId;
+        if (isset($cache[$k])) return $cache[$k];
+        require_once __DIR__ . '/../../system/CategoriaHelper.php';
+        $nomes = array_column($db->fetchAll(
+            "SELECT DISTINCT nome FROM categorias WHERE tenant_id = ? AND (filial_id = ? OR filial_id IS NULL)",
+            [$tenantId, $filialId]
+        ), 'nome');
+        $ordenados = \System\CategoriaHelper::ordenarNomes($nomes, \System\CategoriaHelper::ordensDoCardapio($db, $tenantId, $filialId));
+        return $cache[$k] = array_flip($ordenados);
+    }
+
     /** O cardápio online desta filial está ligado? (mesma condição de cardapio_online.php) */
     private static function cardapioLigado($db, int $tenantId, int $filialId): bool
     {
@@ -101,6 +135,10 @@ class GolPayMenu
             self::remover($db, $client, $tenantId, $filialId, (int) $p['id'], $esperar);
             return 'removido';
         }
+        try {
+            $ordem = self::ordemSecoes($db, $tenantId, $filialId);
+            $body['sectionOrder'] = $ordem[trim((string) ($p['categoria_nome'] ?? ''))] ?? 9999;
+        } catch (\Throwable $e) { /* sem ordem: a vitrine usa ordem alfabética */ }
         self::chamar(function () use ($client, $body) { return $client->upsertProduct($body); }, $esperar);
         $db->query(
             "INSERT INTO golpay_menu_sync (tenant_id, filial_id, produto_id, external_id, synced_at) VALUES (?, ?, ?, ?, NOW())
@@ -186,6 +224,12 @@ class GolPayMenu
                     continue;
                 }
                 $ligado = self::cardapioLigado($db, $t, $fi);
+                // Logo e endereço do cardápio: uma vez por processo e filial (conta no limite de requisições).
+                static $lojaEnviada = [];
+                if ($ligado && empty($lojaEnviada["$t:$fi"])) {
+                    try { self::chamar(function () use ($db, $client, $t, $fi) { self::enviarLoja($db, $client, $t, $fi); }, $esperar); $lojaEnviada["$t:$fi"] = true; }
+                    catch (\Throwable $e) { error_log('GolPay loja: ' . $e->getMessage()); }
+                }
                 foreach ($itens as $it) {
                     $id = (int) $it['produto_id'];
                     try {
