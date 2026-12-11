@@ -17,13 +17,17 @@ CREATE TABLE IF NOT EXISTS golpay_menu_fila (
     tenant_id  INTEGER NOT NULL,
     filial_id  INTEGER NOT NULL,
     produto_id INTEGER NOT NULL,
-    op         CHAR(1) NOT NULL,           -- U = inserido/alterado, D = excluído
+    -- op: U = inserido/alterado, D = excluído
+    op         CHAR(1) NOT NULL,
     em         TIMESTAMP NOT NULL DEFAULT NOW(),
     PRIMARY KEY (tenant_id, filial_id, produto_id)
 );
 
-CREATE OR REPLACE FUNCTION golpay_menu_enfileira() RETURNS trigger AS $$
-DECLARE r RECORD; o CHAR(1);
+CREATE OR REPLACE FUNCTION golpay_menu_enfileira()
+RETURNS TRIGGER AS $$
+DECLARE
+    r RECORD;
+    o CHAR(1);
 BEGIN
     IF TG_OP = 'DELETE' THEN r := OLD; o := 'D'; ELSE r := NEW; o := 'U'; END IF;
     IF r.tenant_id IS NOT NULL AND r.filial_id IS NOT NULL
@@ -32,7 +36,8 @@ BEGIN
         ON CONFLICT (tenant_id, filial_id, produto_id) DO UPDATE SET op = EXCLUDED.op, em = NOW();
     END IF;
     RETURN NULL;
-END; $$ LANGUAGE plpgsql;
+END;
+$$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_golpay_menu_produtos ON produtos;
 CREATE TRIGGER trg_golpay_menu_produtos AFTER INSERT OR UPDATE OR DELETE ON produtos
