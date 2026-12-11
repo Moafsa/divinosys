@@ -25,6 +25,21 @@ class GolPayMenu
         return (bool) $db->fetch("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'produtos' AND column_name = 'exibir_cardapio_online' LIMIT 1");
     }
 
+    /** Posição de cada categoria no cardápio online (mesma regra dele: ordem definida pelo dono, depois Z–A). */
+    private static function ordemSecoes($db, int $tenantId, int $filialId): array
+    {
+        static $cache = [];
+        $k = $tenantId . ':' . $filialId;
+        if (isset($cache[$k])) return $cache[$k];
+        require_once __DIR__ . '/../../system/CategoriaHelper.php';
+        $nomes = array_column($db->fetchAll(
+            "SELECT DISTINCT nome FROM categorias WHERE tenant_id = ? AND (filial_id = ? OR filial_id IS NULL)",
+            [$tenantId, $filialId]
+        ), 'nome');
+        $ordenados = \System\CategoriaHelper::ordenarNomes($nomes, \System\CategoriaHelper::ordensDoCardapio($db, $tenantId, $filialId));
+        return $cache[$k] = array_flip($ordenados);
+    }
+
     /** Monta o corpo do produto para o GolPay, ou null se não puder ser enviado (sem preço). */
     private static function montar(array $p, bool $temExibir): ?array
     {
@@ -50,6 +65,10 @@ class GolPayMenu
     {
         $body = self::montar($p, $temExibir);
         if (!$body) return 'pulado';
+        try {
+            $ordem = self::ordemSecoes($db, $tenantId, $filialId);
+            $body['sectionOrder'] = $ordem[trim((string) ($p['categoria_nome'] ?? ''))] ?? 9999;
+        } catch (\Throwable $e) { /* sem ordem: a vitrine usa ordem alfabética */ }
         $client->upsertProduct($body);
         $db->query(
             "INSERT INTO golpay_menu_sync (tenant_id, filial_id, produto_id, external_id, synced_at) VALUES (?, ?, ?, ?, NOW())
