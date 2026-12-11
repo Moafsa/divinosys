@@ -828,6 +828,16 @@ try {
             if (!$tenantId || !$filialId) {
                 throw new \Exception('Tenant ou Filial não encontrados na sessão');
             }
+
+            // Ligar/desligar o cardápio online muda o que aparece na vitrine do GolPay: reenvia depois de salvar.
+            register_shutdown_function(function () use ($db, $tenantId, $filialId) {
+                try {
+                    if (!$db->fetch("SELECT 1 FROM golpay_config WHERE tenant_id = ? AND filial_id = ? AND ativo = TRUE", [$tenantId, $filialId])) return;
+                    require_once __DIR__ . '/../model/GolPayMenu.php';
+                    \GolPayMenu::enfileirarTudo($db, (int) $tenantId, (int) $filialId);
+                    \GolPayMenu::dispararSegundoPlano();
+                } catch (\Throwable $e) { error_log('GolPay menu (cardápio online): ' . $e->getMessage()); }
+            });
             
             // Verify filial exists
             $filialCheck = $db->fetch(

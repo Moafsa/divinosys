@@ -128,7 +128,7 @@ try {
     switch ($action) {
         case 'getConfig': {
             $row = $db->fetch("SELECT establishment_name, base_url, ativo FROM golpay_config WHERE tenant_id = ? AND filial_id = ?", [$tenantId, $filialId]);
-            out(['success' => true, 'configured' => (bool) $row, 'config' => $row]);
+            out(['success' => true, 'configured' => (bool) $row, 'config' => $row, 'menu' => $row ? GolPayMenu::resumo($db, (int) $tenantId, (int) $filialId) : null]);
         }
         case 'connectUrl': {
             if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores podem conectar o GolPay'], 403);
@@ -200,12 +200,11 @@ try {
             out(['success' => true]);
         }
         case 'syncMenu': {
-            // Envia o cardápio desta filial para o marketplace do GolPay (vitrine de delivery).
+            // Reenfileira o cardápio inteiro (o envio segue em segundo plano, respeitando o limite do GolPay).
             if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores'], 403);
-            try {
-                $r = GolPayMenu::sincronizar($db, (int) $tenantId, (int) $filialId);
-            } catch (\Throwable $e) { out(['success' => false, 'error' => $e->getMessage()], 400); }
-            out(['success' => true] + $r);
+            $n = GolPayMenu::enfileirarTudo($db, (int) $tenantId, (int) $filialId);
+            GolPayMenu::dispararSegundoPlano();
+            out(['success' => true, 'enfileirados' => $n]);
         }
         case 'disable': {
             if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores'], 403);

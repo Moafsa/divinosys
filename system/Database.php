@@ -74,17 +74,17 @@ class Database
     private static $golpayMenuAgendado = false;
 
     /**
-     * Fim da requisição: envia ao GolPay os produtos alterados (fila do gatilho do banco). Nunca atrapalha a resposta
-     * (a conexão com o navegador já foi encerrada) nem lança erro. Sem GolPay conectado, a fila nem é preenchida.
+     * Fim da requisição: se o gatilho do banco colocou produtos na fila do GolPay, dispara o envio em segundo plano
+     * (a resposta ao usuário já foi dada e ninguém espera). Nunca lança erro.
      */
     public static function enviarMenuGolPay()
     {
         try {
-            if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
             $db = self::getInstance();
             if ($db->getConnection()->inTransaction()) return; // transação aberta/abortada: o cron reenvia
+            if (!$db->fetch("SELECT 1 AS n FROM golpay_menu_fila LIMIT 1")) return;
             require_once __DIR__ . '/../mvc/model/GolPayMenu.php';
-            \GolPayMenu::processarFila($db);
+            \GolPayMenu::dispararSegundoPlano();
         } catch (\Throwable $e) {
             error_log('GolPay menu (fila): ' . $e->getMessage());
         }

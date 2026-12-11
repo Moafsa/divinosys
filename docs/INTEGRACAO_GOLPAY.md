@@ -15,13 +15,16 @@ Permite receber no fechamento do pedido por PIX/FGOL (QR Code), com cashback aut
 ## Cardápio no marketplace do GolPay e pagamento no cardápio online
 
 ### Cardápio → marketplace do GolPay (vitrine de delivery)
-- O Divinosys é a fonte do cardápio. `GolPayMenu::sincronizar()` envia cada produto da filial (`POST /partner/v1/products`)
-  com seção = categoria, preço (promocional vigente, se houver), foto (URL absoluta a partir de `APP_PUBLIC_URL`) e
-  disponibilidade (inativo ou oculto no cardápio online vai como indisponível). Produtos excluídos são removidos.
-- Atualização instantânea: um gatilho no banco enfileira qualquer gravação em `produtos` (cadastro, edição, estoque, IA,
-  exclusão) e `Database::enviarMenuGolPay()` envia só o que mudou logo depois da resposta ao usuário. Também envia tudo ao
-  conectar o GolPay e pelo botão **Enviar cardápio agora** (Configurações → GolPay).
-- `cron_golpay_menu.php` é só uma rede de segurança opcional (reenvia o que falhou e o cardápio completo), ex.: de hora em hora.
+- A vitrine do GolPay espelha o **cardápio online** do Divinosys, sem ação manual: aparece o que o cardápio online mostra
+  (filial com cardápio online ligado e status ativo; produto ativo e com "exibir no cardápio online"). Seção = categoria,
+  preço = promocional vigente (se houver), foto em URL absoluta (`APP_PUBLIC_URL`). Quem deixa de aparecer lá (desativado,
+  oculto, excluído, cardápio desligado) é **removido** do GolPay; nada é enviado como "indisponível".
+- Um gatilho do banco coloca em `golpay_menu_fila` todo produto gravado (só filiais conectadas). O envio roda em segundo
+  plano (`cron_golpay_menu.php`, disparado ao gravar produto, ao conectar o GolPay e ao salvar o cardápio online; mais um
+  cron de 5 em 5 minutos como rede de segurança) e ninguém espera por ele. Só um processo envia por vez (lock no banco).
+- A API do GolPay aceita **100 requisições por minuto** (`x-ratelimit-limit`): o envio usa no máximo 85 por minuto e,
+  se receber "Rate limit exceeded", espera 1 minuto e retoma. Conectar com 120 produtos leva alguns minutos; Configurações
+  mostra o andamento.
 - Migration: `database/migrations/add_golpay_menu_sync.sql`.
 - O restaurante só aparece na vitrine do GolPay se tiver ao menos um item disponível.
 
