@@ -2227,6 +2227,8 @@ if ($tenant && $filial && $pedido['idmesa']) {
     }
     // Cashback para quem pagou em dinheiro/cartão: calculado sobre o VALOR pago, com o percentual das categorias.
     // Devolve true para seguir com o lançamento do pagamento.
+    // Rodapé comum dos avisos de cashback: sair sem concluir nada (nem cashback, nem pagamento).
+    const GP_SAIR = { showCloseButton: true, footer: '<a href="#" onclick="Swal.close(); return false;" style="color:#6c757d">Cancelar operação (não registrar nada)</a>' };
     async function golpayCashback(escopo, dados, otp) {
         escopo = golpayEscopo(escopo);
         for (;;) {
@@ -2240,18 +2242,18 @@ if ($tenant && $filial && $pedido['idmesa']) {
                 return true;
             }
             if (d.needsOtp) {
-                const r = await Swal.fire({ title: 'Código do cliente', text: d.error, input: 'text', inputLabel: 'Código recebido por WhatsApp', showCancelButton: true, confirmButtonText: 'Confirmar', cancelButtonText: 'Registrar sem cashback' });
+                const r = await Swal.fire(Object.assign({ title: 'Código do cliente', text: d.error, input: 'text', inputLabel: 'Código recebido por WhatsApp', showCancelButton: true, confirmButtonText: 'Confirmar', cancelButtonText: 'Registrar sem cashback' }, GP_SAIR));
                 if (r.isConfirmed && r.value) { otp = r.value; continue; }
-                return true;
+                return r.dismiss === Swal.DismissReason.cancel;
             }
             if (d.needsRecharge) {
                 const falta = d.shortfallBrl ? ' Faltam cerca de ' + gpBrl(d.shortfallBrl) + '.' : '';
-                const r = await Swal.fire({ title: 'FGOL insuficiente', text: 'Seu saldo de FGOL no GolPay não cobre o cashback desta venda.' + falta + ' Compre FGOL por PIX e tente de novo.', icon: 'warning', showCancelButton: true, showDenyButton: true, confirmButtonText: 'Comprar FGOL', denyButtonText: 'Já comprei, tentar de novo', cancelButtonText: 'Registrar sem cashback' });
+                const r = await Swal.fire(Object.assign({ title: 'FGOL insuficiente', text: 'Seu saldo de FGOL no GolPay não cobre o cashback desta venda.' + falta + ' Compre FGOL por PIX e tente de novo.', icon: 'warning', showCancelButton: true, showDenyButton: true, confirmButtonText: 'Comprar FGOL', denyButtonText: 'Já comprei, tentar de novo', cancelButtonText: 'Registrar sem cashback' }, GP_SAIR));
                 if (r.isConfirmed) { if (d.rechargeUrl) window.open(d.rechargeUrl, '_blank', 'noopener'); continue; }
                 if (r.isDenied) continue;
-                return true;
+                return r.dismiss === Swal.DismissReason.cancel;
             }
-            const r = await Swal.fire({ icon: 'error', title: 'Cashback GolPay não concedido', text: d.error || 'Falha ao registrar o cashback', showCancelButton: true, confirmButtonText: 'Registrar o pagamento mesmo assim', cancelButtonText: 'Cancelar' });
+            const r = await Swal.fire({ icon: 'error', title: 'Cashback GolPay não concedido', text: d.error || 'Falha ao registrar o cashback', showCancelButton: true, showCloseButton: true, confirmButtonText: 'Registrar o pagamento mesmo assim', cancelButtonText: 'Cancelar operação' });
             return r.isConfirmed;
         }
     }
