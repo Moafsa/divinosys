@@ -171,5 +171,6 @@ class GolPayClient
     public function setWebhook(?string $url): array { return $this->request('PUT', '/webhook', ['url' => $url]); }
 
     public function upsertProduct(array $p): array { return $this->request('POST', '/products', $p); }
+    public function updateStore(array $d): array { return $this->request('PUT', '/store', $d); }
     public function removeProduct(string $externalId): array { return $this->request('DELETE', '/products/' . rawurlencode($externalId)); }
 }

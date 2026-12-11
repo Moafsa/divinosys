@@ -25,6 +25,25 @@ class GolPayMenu
         return (bool) $db->fetch("SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'produtos' AND column_name = 'exibir_cardapio_online' LIMIT 1");
     }
 
+    /** Informa ao GolPay a logo e o endereço do cardápio online da filial (a vitrine manda o cliente pedir aqui). */
+    public static function enviarLoja($db, GolPayClient $client, int $tenantId, int $filialId): void
+    {
+        $f = $db->fetch("SELECT logo_url, dominio_cardapio_online FROM filiais WHERE id = ? AND tenant_id = ?", [$filialId, $tenantId]);
+        $logo = self::urlAbsoluta($f['logo_url'] ?? null);
+        if (!$logo) {
+            $t = $db->fetch("SELECT logo_url FROM tenants WHERE id = ?", [$tenantId]);
+            $logo = self::urlAbsoluta($t['logo_url'] ?? null);
+        }
+        $base = rtrim((string) getenv('APP_PUBLIC_URL'), '/');
+        $dominio = trim((string) ($f['dominio_cardapio_online'] ?? ''));
+        $menu = $dominio !== '' ? (preg_match('~^https?://~i', $dominio) ? $dominio : 'https://' . $dominio)
+              : ($base !== '' ? $base . '/index.php?view=cardapio_online&tenant=' . $tenantId . '&filial=' . $filialId : null);
+        $d = [];
+        if ($logo) $d['logoUrl'] = $logo;
+        if ($menu) $d['menuUrl'] = $menu;
+        if ($d) $client->updateStore($d);
+    }
+
     /** Posição de cada categoria no cardápio online (mesma regra dele: ordem definida pelo dono, depois Z–A). */
     private static function ordemSecoes($db, int $tenantId, int $filialId): array
     {
@@ -85,6 +104,7 @@ class GolPayMenu
         if (!$client) throw new \Exception('GolPay não configurado para esta filial');
 
         $temExibir = self::temExibir($db);
+        try { self::enviarLoja($db, $client, $tenantId, $filialId); } catch (\Throwable $e) { error_log('GolPay loja: ' . $e->getMessage()); }
         $rows = $db->fetchAll(
             "SELECT p.*, c.nome AS categoria_nome FROM produtos p LEFT JOIN categorias c ON p.categoria_id = c.id
               WHERE p.tenant_id = ? AND p.filial_id = ? ORDER BY c.nome, p.nome",
