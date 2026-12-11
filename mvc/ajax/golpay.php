@@ -15,6 +15,7 @@ require_once __DIR__ . '/../../system/Database.php';
 require_once __DIR__ . '/../../system/Session.php';
 require_once __DIR__ . '/../model/GolPayClient.php';
 require_once __DIR__ . '/../model/GolPayPedido.php';
+require_once __DIR__ . '/../model/GolPayMenu.php';
 
 function out($data, int $code = 200) { ob_clean(); http_response_code($code); echo json_encode($data); exit; }
 
@@ -197,6 +198,14 @@ try {
                 );
             }
             out(['success' => true]);
+        }
+        case 'syncMenu': {
+            // Envia o cardápio desta filial para o marketplace do GolPay (vitrine de delivery).
+            if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores'], 403);
+            try {
+                $r = GolPayMenu::sincronizar($db, (int) $tenantId, (int) $filialId);
+            } catch (\Throwable $e) { out(['success' => false, 'error' => $e->getMessage()], 400); }
+            out(['success' => true] + $r);
         }
         case 'disable': {
             if ((int) $session->getUserNivel() > 1) out(['success' => false, 'error' => 'Apenas administradores'], 403);

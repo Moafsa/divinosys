@@ -47,6 +47,8 @@ try {
            base_url = EXCLUDED.base_url, establishment_name = EXCLUDED.establishment_name, ativo = TRUE, updated_at = NOW()",
         [$tenantId, $filialId, GolPayClient::encrypt($res['apiKey']), GolPayClient::encrypt($wh['secret']), GolPayClient::apiUrl(), $res['name'] ?? null]
     );
+    // Já publica o cardápio no marketplace do GolPay (não bloqueia a conexão se falhar).
+    try { require_once __DIR__ . '/../model/GolPayMenu.php'; GolPayMenu::sincronizar($db, (int) $tenantId, (int) $filialId, $client); } catch (\Throwable $e) { error_log('GolPay menu sync: ' . $e->getMessage()); }
     volta('ok');
 } catch (\Throwable $e) {
     error_log('GolPay callback: ' . $e->getMessage());

@@ -92,7 +92,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action']) && $_GET['act
         $status = 'pending';
         $statusPagamento = $pedido['status_pagamento'] ?? 'pendente';
         
-        if ($statusPagamento === 'pago' || $statusPagamento === 'paid') {
+        if ($statusPagamento === 'pago' || $statusPagamento === 'paid' || $statusPagamento === 'quitado') {
             $status = 'paid';
         } else if ($statusPagamento === 'cancelado' || $statusPagamento === 'cancelled') {
             $status = 'cancelled';
@@ -369,6 +369,15 @@ try {
         throw new Exception('Cardápio online não disponível para esta filial');
     }
     
+    // Pagamento pelo GolPay (PIX/FGOL com cashback): só se a filial estiver conectada.
+    $golpayClient = null;
+    if ($formaPagamento === 'golpay') {
+        require_once __DIR__ . '/../model/GolPayClient.php';
+        require_once __DIR__ . '/../model/GolPayPedido.php';
+        $golpayClient = GolPayClient::forTenant($db, $tenantId, $filialId);
+        if (!$golpayClient) throw new Exception('Pagamento pelo GolPay indisponível neste estabelecimento');
+    }
+
     // Calculate order total
     $valorTotal = 0;
     $itensDetalhados = [];
@@ -870,6 +879,8 @@ try {
     // Add forma_pagamento if payment is on delivery and detailed payment method is provided
     if ($formaPagamento === 'on_delivery' && $formaPagamentoDetalhada) {
         $pedidoData['forma_pagamento'] = $formaPagamentoDetalhada;
+    } elseif ($formaPagamento === 'golpay') {
+        $pedidoData['forma_pagamento'] = 'GolPay';
     }
     
     // Only add usuario_id if we found a valid user (field allows NULL)
@@ -968,6 +979,40 @@ try {
         ]);
     }
     
+    // Pagamento pelo GolPay: gera a cobrança (QR + link) antes de mandar o pedido para a cozinha.
+    // Se o GolPay recusar, o pedido é cancelado e o cliente pode escolher outra forma de pagamento.
+    $golpayResp = null;
+    if ($formaPagamento === 'golpay' && $golpayClient) {
+        try {
+            $valorCobranca = round((float) $valorTotal, 2);
+            $pct = $golpayClient->cashbackDosPedidos($db, $tenantId, $filialId, [(int) $pedidoId]);
+            $pctDb = $pct === null ? null : round($pct, 4);
+            $nova = $db->fetch(
+                "INSERT INTO golpay_cobrancas (tenant_id, filial_id, pedido_id, mesa_id, external_order_id, valor, status, modo, cashback_percent, nome_cliente, telefone_cliente)
+                 VALUES (?, ?, ?, NULL, ?, ?, 'AWAITING_SCAN', 'pix', ?, ?, ?) RETURNING id",
+                [$tenantId, $filialId, $pedidoId, 'tmp-' . bin2hex(random_bytes(8)), $valorCobranca, $pctDb, mb_substr($clienteNome, 0, 120), mb_substr($clienteTelefone, 0, 30)]
+            );
+            $extId = "dv-{$tenantId}-{$filialId}-c{$nova['id']}";
+            $db->query("UPDATE golpay_cobrancas SET external_order_id = ? WHERE id = ?", [$extId, $nova['id']]);
+            $charge = $golpayClient->createCharge($extId, $valorCobranca, $pct);
+            $golpayResp = [
+                'external_id' => $extId,
+                'pay_url' => GolPayClient::webUrl() . '/painel/pagar?token=' . rawurlencode((string) ($charge['qrToken'] ?? '')),
+                'qr' => $charge['qrPngBase64'] ?? null,
+                'expires_at' => $charge['expiresAt'] ?? null,
+                'cashback_percent' => $charge['cashbackPercent'] ?? $pct,
+            ];
+            if (empty($charge['qrToken'])) throw new Exception('O GolPay não devolveu o código de pagamento');
+        } catch (\Throwable $e) {
+            error_log('PEDIDOS_ONLINE - GolPay: ' . $e->getMessage());
+            try {
+                $db->update('pedido', ['status' => 'Cancelado', 'observacao' => trim(($observacao ?? '') . ' [Cancelado: falha ao gerar pagamento GolPay]')], 'idpedido = ?', [$pedidoId]);
+                if (!empty($nova['id'])) $db->query("UPDATE golpay_cobrancas SET status = 'CANCELLED', updated_at = NOW() WHERE id = ?", [$nova['id']]);
+            } catch (\Throwable $e2) { error_log('PEDIDOS_ONLINE - cancelar pedido GolPay: ' . $e2->getMessage()); }
+            throw new Exception('Não foi possível gerar o pagamento pelo GolPay: ' . $e->getMessage() . '. Escolha outra forma de pagamento.');
+        }
+    }
+
     // Impressão automática nas impressoras cadastradas (nunca impede o pedido)
     require_once __DIR__ . '/../../system/ImpressaoHelper.php';
     \System\ImpressaoHelper::enfileirarPedido($db, $tenantId, $filialId, $pedidoId, 'online');
@@ -1230,6 +1275,10 @@ try {
         'pedido_id' => $pedidoId,
         'message' => 'Pedido criado com sucesso!'
     ];
+    if ($golpayResp) {
+        $response['golpay'] = $golpayResp;
+        $response['valor_total'] = round((float) $valorTotal, 2);
+    }
     
     // If online payment was processed successfully, return payment data for transparent checkout
     if ($paymentProcessed && $paymentDataResult && $billingType) {
