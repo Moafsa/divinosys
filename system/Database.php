@@ -71,6 +71,25 @@ class Database
         return $this->connection;
     }
 
+    private static $golpayMenuAgendado = false;
+
+    /**
+     * Fim da requisição: envia ao GolPay os produtos alterados (fila do gatilho do banco). Nunca atrapalha a resposta
+     * (a conexão com o navegador já foi encerrada) nem lança erro. Sem GolPay conectado, a fila nem é preenchida.
+     */
+    public static function enviarMenuGolPay()
+    {
+        try {
+            if (function_exists('fastcgi_finish_request')) @fastcgi_finish_request();
+            $db = self::getInstance();
+            if ($db->getConnection()->inTransaction()) return; // transação aberta/abortada: o cron reenvia
+            require_once __DIR__ . '/../mvc/model/GolPayMenu.php';
+            GolPayMenu::processarFila($db);
+        } catch (\Throwable $e) {
+            error_log('GolPay menu (fila): ' . $e->getMessage());
+        }
+    }
+
     public function query($sql, $params = [])
     {
         try {
@@ -90,6 +109,11 @@ class Database
             
             $stmt = $conn->prepare($sql);
             $stmt->execute($params);
+            // Gravou em produtos: avisa o GolPay (marketplace) no fim da requisição.
+            if (!self::$golpayMenuAgendado && preg_match('/^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+produtos\b/i', $sql)) {
+                self::$golpayMenuAgendado = true;
+                register_shutdown_function([self::class, 'enviarMenuGolPay']);
+            }
             return $stmt;
         } catch (PDOException $e) {
             error_log('Database query failed: ' . $e->getMessage());

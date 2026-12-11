@@ -18,8 +18,10 @@ Permite receber no fechamento do pedido por PIX/FGOL (QR Code), com cashback aut
 - O Divinosys é a fonte do cardápio. `GolPayMenu::sincronizar()` envia cada produto da filial (`POST /partner/v1/products`)
   com seção = categoria, preço (promocional vigente, se houver), foto (URL absoluta a partir de `APP_PUBLIC_URL`) e
   disponibilidade (inativo ou oculto no cardápio online vai como indisponível). Produtos excluídos são removidos.
-- Dispara: ao conectar o GolPay, pelo botão **Enviar cardápio agora** (Configurações → GolPay) e por cron:
-  `*/10 * * * * php /var/www/html/cron_golpay_menu.php`.
+- Atualização instantânea: um gatilho no banco enfileira qualquer gravação em `produtos` (cadastro, edição, estoque, IA,
+  exclusão) e `Database::enviarMenuGolPay()` envia só o que mudou logo depois da resposta ao usuário. Também envia tudo ao
+  conectar o GolPay e pelo botão **Enviar cardápio agora** (Configurações → GolPay).
+- `cron_golpay_menu.php` é só uma rede de segurança opcional (reenvia o que falhou e o cardápio completo), ex.: de hora em hora.
 - Migration: `database/migrations/add_golpay_menu_sync.sql`.
 - O restaurante só aparece na vitrine do GolPay se tiver ao menos um item disponível.
 

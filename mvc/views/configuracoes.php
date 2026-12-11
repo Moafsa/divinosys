@@ -879,7 +879,7 @@ if ($tenant && $filial) {
                     <div id="golpay-cats" style="display:none" class="mt-4">
                         <hr>
                         <h6 class="mb-1">Cardápio no marketplace do GolPay</h6>
-                        <p class="text-muted small mb-2">Seu cardápio (categorias, fotos, preços e disponibilidade) aparece na vitrine de delivery do GolPay e é atualizado sozinho a cada 10 minutos. Use o botão para enviar agora.</p>
+                        <p class="text-muted small mb-2">Seu cardápio (categorias, fotos, preços e disponibilidade) aparece na vitrine de delivery do GolPay e é atualizado na hora em que você altera um produto. O botão reenvia tudo, se precisar.</p>
                         <button type="button" class="btn btn-sm btn-outline-success" id="golpay-sync-btn" onclick="golpaySincronizarCardapio()"><i class="fas fa-cloud-upload-alt me-1"></i>Enviar cardápio agora</button>
                         <span class="small ms-2" id="golpay-sync-msg"></span>
                         <hr>
