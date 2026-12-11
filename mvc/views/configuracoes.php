@@ -878,6 +878,11 @@ if ($tenant && $filial) {
                     <button class="btn btn-outline-secondary" id="golpay-desconectar" style="display:none" onclick="golpayDesconectar()">Desconectar</button>
                     <div id="golpay-cats" style="display:none" class="mt-4">
                         <hr>
+                        <h6 class="mb-1">Cardápio no marketplace do GolPay</h6>
+                        <p class="text-muted small mb-2">Seu cardápio (categorias, fotos, preços e disponibilidade) aparece na vitrine de delivery do GolPay e é atualizado sozinho a cada 10 minutos. Use o botão para enviar agora.</p>
+                        <button type="button" class="btn btn-sm btn-outline-success" id="golpay-sync-btn" onclick="golpaySincronizarCardapio()"><i class="fas fa-cloud-upload-alt me-1"></i>Enviar cardápio agora</button>
+                        <span class="small ms-2" id="golpay-sync-msg"></span>
+                        <hr>
                         <h6 class="mb-1">Cashback por categoria</h6>
                         <p class="text-muted small mb-3">Crie um percentual e marque as categorias que recebem esse cashback. As categorias sem percentual usam o padrão (<span id="golpay-padrao">—</span>%). Em pedidos com várias categorias o cashback é a média ponderada pelo valor de cada item. Máximo de 30%.</p>
                         <div id="golpay-regras"></div>
@@ -970,6 +975,17 @@ if ($tenant && $filial) {
                         desenharRegras();
                         document.getElementById('golpay-cats').style.display = '';
                     }
+                    window.golpaySincronizarCardapio = async function () {
+                        const b = document.getElementById('golpay-sync-btn'), m = document.getElementById('golpay-sync-msg');
+                        b.disabled = true; m.className = 'small ms-2 text-muted'; m.textContent = 'Enviando…';
+                        try {
+                            const d = await fetch(url + '?action=syncMenu', { method: 'POST' }).then(r => r.json());
+                            if (!d.success) throw new Error(d.error || 'Falha ao enviar');
+                            m.className = 'small ms-2 ' + ((d.erros || []).length ? 'text-warning' : 'text-success');
+                            m.textContent = d.enviados + ' no ar, ' + d.indisponiveis + ' indisponíveis, ' + d.removidos + ' removidos' + ((d.erros || []).length ? ' — ' + d.erros[0] : '');
+                        } catch (e) { m.className = 'small ms-2 text-danger'; m.textContent = e.message; }
+                        b.disabled = false;
+                    };
                     window.golpayNovaRegra = function () { regrasGolpay.push({ pct: '', ids: new Set() }); desenharRegras(); };
                     window.golpaySalvarCategorias = async function () {
                         const dados = {};

@@ -46,6 +46,12 @@ try {
     exit;
 }
 
+// GolPay: pagamento por PIX/FGOL com cashback (só se a filial estiver conectada)
+$golpayAtivo = false;
+try {
+    $golpayAtivo = (bool) $db->fetch("SELECT 1 FROM golpay_config WHERE tenant_id = ? AND filial_id = ? AND ativo = TRUE", [$tenantId, $filialId]);
+} catch (\Throwable $e) { $golpayAtivo = false; }
+
 // Get color from filial_settings or use tenant/filial default
 $corSetting = $db->fetch(
     "SELECT setting_value FROM filial_settings WHERE tenant_id = ? AND filial_id = ? AND setting_key = 'cor_primaria'",
@@ -3649,6 +3655,21 @@ try {
                                     </div>
                                 </div>
                             <?php endif; ?>
+                            <?php if ($golpayAtivo): ?>
+                                <div class="payment-option" onclick="selectPayment('golpay')">
+                                    <input type="radio" name="paymentMethod" value="golpay" id="paymentGolPay">
+                                    <label for="paymentGolPay">
+                                        <strong>Pagar com GolPay</strong> <span class="badge bg-success ms-1">cashback</span>
+                                        <br><small class="text-muted">PIX ou FGOL — você ganha cashback no GolPay</small>
+                                    </label>
+                                </div>
+                                <div id="golpayPaymentButtons" style="display: none; margin-top: 12px; padding: 15px; background: #f8f9fa; border-radius: 8px;">
+                                    <p class="small text-muted mb-2">Você será levado ao GolPay para confirmar o pagamento. É preciso ter (ou criar) uma conta GolPay. Seu pedido só é preparado depois do pagamento.</p>
+                                    <button type="button" id="btnGolPay" class="btn btn-success btn-lg w-100" onclick="finalizarPedidoGolPay()">
+                                        <i class="fas fa-bolt"></i> <span class="btn-text">Pagar com GolPay</span>
+                                    </button>
+                                </div>
+                            <?php endif; ?>
                             <?php if ($filial['aceita_pagamento_na_hora']): ?>
                                 <div class="payment-option" onclick="selectPayment('on_delivery')">
                                     <input type="radio" name="paymentMethod" value="on_delivery" id="paymentOnDelivery" checked>
@@ -4696,7 +4717,9 @@ try {
         
         function selectPayment(method) {
             paymentMethod = method;
-            document.getElementById('payment' + (method === 'online' ? 'Online' : 'OnDelivery')).checked = true;
+            document.getElementById('payment' + (method === 'online' ? 'Online' : method === 'golpay' ? 'GolPay' : 'OnDelivery')).checked = true;
+            const golpayButtons = document.getElementById('golpayPaymentButtons');
+            if (golpayButtons) golpayButtons.style.display = (method === 'golpay') ? 'block' : 'none';
             
             // Mostrar/esconder botões de pagamento online
             const onlineButtons = document.getElementById('onlinePaymentButtons');
@@ -4712,13 +4735,38 @@ try {
             // Esconder/mostrar botão Continuar
             const btnContinuar = document.getElementById('btnContinuarStep4');
             if (btnContinuar) {
-                btnContinuar.style.display = (method === 'online') ? 'none' : 'block';
+                btnContinuar.style.display = (method === 'online' || method === 'golpay') ? 'none' : 'block';
             }
             
             // Sempre verificar e esconder mensagem se CPF estiver preenchido
             verificarEesconderMensagemCpf();
         }
         
+        // Pagamento pelo GolPay: cria o pedido + cobrança e mostra o QR/link para o cliente pagar.
+        async function finalizarPedidoGolPay() {
+            paymentMethod = 'golpay';
+            await submitOrder();
+        }
+
+        function mostrarPagamentoGolPay(result) {
+            const g = result.golpay || {};
+            const pct = g.cashback_percent ? Math.round(parseFloat(g.cashback_percent) * 1000) / 10 : null;
+            const valor = result.valor_total ? 'R$ ' + Number(result.valor_total).toFixed(2).replace('.', ',') : '';
+            if (result.pedido_id) { try { localStorage.setItem('last_order_id', result.pedido_id); } catch (e) {} }
+            isSubmittingOrder = false;
+            Swal.fire({
+                title: 'Pague com o GolPay',
+                html: '<p class="mb-2">' + (valor ? 'Total: <strong>' + valor + '</strong>' : '') + (pct ? ' &middot; cashback de ' + pct + '%' : '') + '</p>'
+                    + '<a href="' + g.pay_url + '" target="_blank" rel="noopener" class="btn btn-success btn-lg w-100 mb-3"><i class="fas fa-bolt"></i> Abrir o GolPay e pagar</a>'
+                    + (g.qr ? '<p class="small text-muted mb-1">Ou escaneie com o app GolPay em outro aparelho:</p><img src="' + g.qr + '" alt="QR Code GolPay" style="width:200px;height:200px">' : '')
+                    + '<p class="small text-muted mt-2 mb-0">Esta tela confirma sozinha quando o pagamento cair.</p>',
+                showConfirmButton: false,
+                showCloseButton: true,
+                allowOutsideClick: false
+            });
+            setupPaymentStatusCheck(result.pedido_id);
+        }
+
         function selectOnlinePaymentMethod(method) {
             onlinePaymentMethod = method;
             document.getElementById('onlinePayment' + (method === 'PIX' ? 'PIX' : 'Card')).checked = true;
@@ -5752,6 +5800,11 @@ try {
                         num_items: totalItems,
                         contents: purchaseItems
                     });
+                    
+                    if (paymentMethod === 'golpay' && result.golpay) {
+                        mostrarPagamentoGolPay(result);
+                        return;
+                    }
                     
                     if (paymentMethod === 'online') {
                         console.log('Payment response:', result);
