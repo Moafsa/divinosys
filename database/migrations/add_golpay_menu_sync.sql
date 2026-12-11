@@ -23,21 +23,24 @@ CREATE TABLE IF NOT EXISTS golpay_menu_fila (
     PRIMARY KEY (tenant_id, filial_id, produto_id)
 );
 
-CREATE OR REPLACE FUNCTION golpay_menu_enfileira()
-RETURNS TRIGGER AS $$
-DECLARE
-    r RECORD;
-    o CHAR(1);
+DO $$
 BEGIN
-    IF TG_OP = 'DELETE' THEN r := OLD; o := 'D'; ELSE r := NEW; o := 'U'; END IF;
-    IF r.tenant_id IS NOT NULL AND r.filial_id IS NOT NULL
-       AND EXISTS (SELECT 1 FROM golpay_config c WHERE c.tenant_id = r.tenant_id AND c.filial_id = r.filial_id AND c.ativo) THEN
-        INSERT INTO golpay_menu_fila (tenant_id, filial_id, produto_id, op, em) VALUES (r.tenant_id, r.filial_id, r.id, o, NOW())
-        ON CONFLICT (tenant_id, filial_id, produto_id) DO UPDATE SET op = EXCLUDED.op, em = NOW();
-    END IF;
-    RETURN NULL;
-END;
-$$ LANGUAGE plpgsql;
+    EXECUTE $f$ CREATE OR REPLACE FUNCTION golpay_menu_enfileira()
+    RETURNS TRIGGER AS $b$
+    DECLARE
+        r RECORD;
+        o CHAR(1);
+    BEGIN
+        IF TG_OP = 'DELETE' THEN r := OLD; o := 'D'; ELSE r := NEW; o := 'U'; END IF;
+        IF r.tenant_id IS NOT NULL AND r.filial_id IS NOT NULL
+           AND EXISTS (SELECT 1 FROM golpay_config c WHERE c.tenant_id = r.tenant_id AND c.filial_id = r.filial_id AND c.ativo) THEN
+            INSERT INTO golpay_menu_fila (tenant_id, filial_id, produto_id, op, em) VALUES (r.tenant_id, r.filial_id, r.id, o, NOW())
+            ON CONFLICT (tenant_id, filial_id, produto_id) DO UPDATE SET op = EXCLUDED.op, em = NOW();
+        END IF;
+        RETURN NULL;
+    END;
+    $b$ LANGUAGE plpgsql $f$;
+END $$;
 
 DROP TRIGGER IF EXISTS trg_golpay_menu_produtos ON produtos;
 CREATE TRIGGER trg_golpay_menu_produtos AFTER INSERT OR UPDATE OR DELETE ON produtos

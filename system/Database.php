@@ -84,7 +84,7 @@ class Database
             $db = self::getInstance();
             if ($db->getConnection()->inTransaction()) return; // transação aberta/abortada: o cron reenvia
             require_once __DIR__ . '/../mvc/model/GolPayMenu.php';
-            GolPayMenu::processarFila($db);
+            \GolPayMenu::processarFila($db);
         } catch (\Throwable $e) {
             error_log('GolPay menu (fila): ' . $e->getMessage());
         }
