@@ -6842,6 +6842,16 @@ try {
         
         // Verificar se usuário retornou do pagamento Asaas
         document.addEventListener('DOMContentLoaded', function() {
+            // Vindo da vitrine do GolPay (?produto=ID): abre o produto escolhido, igual a um clique no card.
+            try {
+                const pid = (new URLSearchParams(window.location.search).get('produto') || '').replace(/\D/g, '');
+                if (pid) {
+                    setTimeout(function() {
+                        const card = document.querySelector('.product-card[data-product-id="' + pid + '"]');
+                        if (card) { card.scrollIntoView({ block: 'center' }); card.click(); }
+                    }, 600);
+                }
+            } catch (e) { /* sem deep link */ }
             // Garantir que o botão do carrinho apareça no desktop
             const cartButton = document.querySelector('.cart-button');
             if (cartButton && window.innerWidth >= 769) {
