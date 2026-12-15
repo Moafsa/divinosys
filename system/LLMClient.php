@@ -175,7 +175,9 @@ class LLMClient
         $out = [];
         foreach ($lista as $m) {
             $id = (string) ($m['id'] ?? '');
-            if ($id === '' || substr($id, -5) === ':free' || !preg_match(self::MODELO_REGEX, $id)) continue;
+            // ":free" tem limite baixo demais para produção; ":batch" é só processamento em lote (não aceita chat).
+            if ($id === '' || !preg_match(self::MODELO_REGEX, $id) || preg_match('/:(free|batch)$/', $id)) continue;
+            if (!empty($m['expiration_date']) && strtotime((string) $m['expiration_date']) < time()) continue;
             if (!in_array('tools', $m['supported_parameters'] ?? [], true)) continue;
             $arq_ = $m['architecture'] ?? [];
             if (!in_array('text', $arq_['output_modalities'] ?? ['text'], true)) continue;
