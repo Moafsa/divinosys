@@ -27,6 +27,17 @@ class OpenAIService
         }
     }
 
+    /**
+     * Mensagem amigável quando o problema é a chave da OpenAI (ausente ou inválida); null para outros erros.
+     */
+    public static function mensagemChaveIA(string $erro): ?string
+    {
+        if (preg_match('/API key not configured|invalid_api_key|Incorrect API key|OpenAI API Error \(HTTP 401\)/i', $erro)) {
+            return 'A IA ainda não está ativa: falta uma chave de API válida da OpenAI. Cadastre a chave em Configurações e tente novamente.';
+        }
+        return null;
+    }
+
     public function setIgnoreStock(bool $enabled): void
     {
         $this->ignoreStock = $enabled;
@@ -92,14 +103,14 @@ class OpenAIService
             if (isset($result['success']) && $result['success']) {
                 return ['type' => 'response', 'message' => $result['response']];
             } else {
-                return ['type' => 'error', 'message' => $result['error'] ?? 'Erro desconhecido'];
+                return ['type' => 'error', 'message' => self::mensagemChaveIA((string) ($result['error'] ?? '')) ?? ($result['error'] ?? 'Erro desconhecido')];
             }
             
         } catch (Exception $e) {
             error_log('OpenAI Service Error: ' . $e->getMessage());
             return [
                 'type' => 'error',
-                'message' => 'Erro ao processar sua solicitação: ' . $e->getMessage()
+                'message' => self::mensagemChaveIA($e->getMessage()) ?? 'Erro ao processar sua solicitação: ' . $e->getMessage()
             ];
         }
     }

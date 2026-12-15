@@ -136,7 +136,7 @@ try {
             } catch (Exception $serviceError) {
                 error_log("ai_chat.php - Service Error: " . $serviceError->getMessage());
                 error_log("ai_chat.php - Stack trace: " . $serviceError->getTraceAsString());
-                throw new Exception('Erro ao processar mensagem: ' . $serviceError->getMessage());
+                throw new Exception(\System\OpenAIService::mensagemChaveIA($serviceError->getMessage()) ?? 'Erro ao processar mensagem: ' . $serviceError->getMessage());
             }
             
             ob_end_clean();
