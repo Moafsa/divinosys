@@ -159,6 +159,11 @@
                             <i class="fab fa-whatsapp"></i> WhatsApp
                         </a>
                     </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="#" data-section="ia">
+                            <i class="fas fa-robot"></i> IA
+                        </a>
+                    </li>
                     <li class="nav-item mt-4">
                         <a class="nav-link" href="index.php?view=logout">
                             <i class="fas fa-sign-out-alt"></i> Sair
@@ -417,6 +422,43 @@
                                 <tbody></tbody>
                             </table>
                         </div>
+                    </div>
+                </div>
+
+                <!-- IA Section -->
+                <div id="ia-section" class="content-section">
+                    <h4 class="mb-4"><i class="fas fa-robot"></i> IA da plataforma</h4>
+                    <div class="table-card mb-4">
+                        <p class="text-muted">Uma única chave da <b>OpenRouter</b> atende todos os estabelecimentos (assistente do painel e atendimento no WhatsApp). Escolha o modelo principal e até 2 de reserva: se um falhar ou estiver fora do ar, o sistema passa para o próximo. A lista vem da OpenRouter, do mais barato ao mais caro (preço por 1 milhão de tokens, em US$).</p>
+                        <div class="mb-3" style="max-width:560px">
+                            <label class="form-label">Chave da OpenRouter</label>
+                            <input type="password" class="form-control" id="ia-chave" autocomplete="off" placeholder="sk-or-...">
+                            <small class="text-muted" id="ia-chave-info"></small>
+                        </div>
+                        <datalist id="ia-modelos"></datalist>
+                        <div class="row g-3" style="max-width:900px">
+                            <div class="col-md-12">
+                                <label class="form-label">Modelo principal</label>
+                                <input class="form-control" id="ia-m0" list="ia-modelos" placeholder="Digite para buscar: deepseek, mini, flash...">
+                                <small class="text-muted" id="ia-m0-info"></small>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Reserva 1</label>
+                                <input class="form-control" id="ia-m1" list="ia-modelos" placeholder="Opcional">
+                                <small class="text-muted" id="ia-m1-info"></small>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label">Reserva 2</label>
+                                <input class="form-control" id="ia-m2" list="ia-modelos" placeholder="Opcional">
+                                <small class="text-muted" id="ia-m2-info"></small>
+                            </div>
+                        </div>
+                        <div class="alert alert-light border mt-3 mb-3" style="max-width:900px">
+                            Só aparecem modelos que aceitam chamada de ferramentas (necessário para os agentes lançarem pedidos, consultarem estoque etc.). Para analisar imagens, o modelo precisa aceitar imagem; a lista marca com 🖼.
+                        </div>
+                        <button class="btn btn-primary" onclick="salvarIA()"><i class="fas fa-save"></i> Salvar</button>
+                        <button class="btn btn-outline-secondary ms-2" onclick="testarIA()"><i class="fas fa-vial"></i> Testar modelos salvos</button>
+                        <div id="ia-teste" class="mt-3"></div>
                     </div>
                 </div>
 
@@ -794,7 +836,57 @@
                 case 'payments':
                     loadPayments();
                     break;
+                case 'ia':
+                    carregarIA();
+                    break;
             }
+        }
+
+        // ===== IA da plataforma =====
+        let iaModelos = {};
+        function iaPreco(id) {
+            const m = iaModelos[id];
+            return m ? `entrada US$ ${m.entrada}/1M · saída US$ ${m.saida}/1M${m.visao ? ' · 🖼 imagem' : ''}` : (id ? 'modelo fora da lista atual' : '');
+        }
+        function iaAtualizaInfo() { [0, 1, 2].forEach(i => $('#ia-m' + i + '-info').text(iaPreco($('#ia-m' + i).val().trim()))); }
+        function carregarIA() {
+            $.post('mvc/ajax/superadmin_ia.php', { action: 'get' }, function(d) {
+                if (!d.success) { Swal.fire('Erro', d.error || 'Não foi possível carregar', 'error'); return; }
+                iaModelos = {};
+                const dl = $('#ia-modelos').empty();
+                (d.modelos || []).forEach(m => {
+                    iaModelos[m.id] = m;
+                    dl.append($('<option>').val(m.id).text(`US$ ${m.entrada} / ${m.saida} por 1M${m.visao ? ' · 🖼' : ''} · ${m.nome}`));
+                });
+                $('#ia-chave').val('');
+                $('#ia-chave-info').text(d.tem_chave ? `Chave cadastrada (termina em ${d.chave_final}). Deixe em branco para manter.` : 'Nenhuma chave cadastrada.');
+                $('#ia-m0').val(d.modelo_principal); $('#ia-m1').val(d.modelo_fallback1); $('#ia-m2').val(d.modelo_fallback2);
+                iaAtualizaInfo();
+                if (d.erro_modelos) Swal.fire('Atenção', d.erro_modelos, 'warning');
+            }, 'json').fail(() => Swal.fire('Erro', 'Falha ao carregar a configuração de IA', 'error'));
+        }
+        $(document).on('input change', '#ia-m0, #ia-m1, #ia-m2', iaAtualizaInfo);
+        function salvarIA() {
+            $.post('mvc/ajax/superadmin_ia.php', {
+                action: 'save',
+                api_key: $('#ia-chave').val().trim(),
+                modelo_principal: $('#ia-m0').val().trim(),
+                modelo_fallback1: $('#ia-m1').val().trim(),
+                modelo_fallback2: $('#ia-m2').val().trim()
+            }, function(d) {
+                if (d.success) { Swal.fire({ icon: 'success', title: 'Salvo', text: 'Vale para todos os estabelecimentos.', timer: 1800, showConfirmButton: false }); carregarIA(); }
+                else Swal.fire('Erro', d.error || 'Não foi possível salvar', 'error');
+            }, 'json').fail(x => Swal.fire('Erro', (x.responseJSON && x.responseJSON.error) || 'Falha ao salvar', 'error'));
+        }
+        function testarIA() {
+            $('#ia-teste').html('<span class="text-muted">Testando...</span>');
+            $.post('mvc/ajax/superadmin_ia.php', { action: 'test' }, function(d) {
+                if (!d.success) { $('#ia-teste').html(''); Swal.fire('Erro', d.error || 'Falha no teste', 'error'); return; }
+                const esc = t => $('<div>').text(t || '').html();
+                $('#ia-teste').html(d.resultados.map(r => r.ok
+                    ? `<div class="text-success"><i class="fas fa-check-circle"></i> ${esc(r.modelo)}: respondeu em ${r.ms} ms</div>`
+                    : `<div class="text-danger"><i class="fas fa-times-circle"></i> ${esc(r.modelo)}: ${esc(r.erro)}</div>`).join(''));
+            }, 'json').fail(x => { $('#ia-teste').html(''); Swal.fire('Erro', (x.responseJSON && x.responseJSON.error) || 'Falha no teste', 'error'); });
         }
 
         function refreshData() {

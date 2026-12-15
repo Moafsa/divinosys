@@ -22,20 +22,17 @@ class OpenAIService
         // Get OpenAI API key from environment
         $this->apiKey = $this->config->getEnv('OPENAI_API_KEY');
         
-        if (empty($this->apiKey)) {
+        require_once __DIR__ . '/LLMClient.php';
+        if (empty($this->apiKey) && !LLMClient::disponivel()) {
             throw new Exception('OpenAI API key not configured');
         }
     }
 
-    /**
-     * Mensagem amigável quando o problema é a chave da OpenAI (ausente ou inválida); null para outros erros.
-     */
+    /** Mensagem amigável para falha de chave/créditos da IA; null para outros erros. */
     public static function mensagemChaveIA(string $erro): ?string
     {
-        if (preg_match('/API key not configured|invalid_api_key|Incorrect API key|OpenAI API Error \(HTTP 401\)/i', $erro)) {
-            return 'A IA ainda não está ativa: falta uma chave de API válida da OpenAI. Cadastre a chave em Configurações e tente novamente.';
-        }
-        return null;
+        require_once __DIR__ . '/LLMClient.php';
+        return LLMClient::mensagemAmigavel($erro);
     }
 
     public function setIgnoreStock(bool $enabled): void
@@ -677,42 +674,8 @@ class OpenAIService
      */
     private function makeOpenAIRequest($url, $data)
     {
-        $ch = curl_init();
-        
-        curl_setopt_array($ch, [
-            CURLOPT_URL => $url,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode($data),
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'Authorization: Bearer ' . $this->apiKey
-            ],
-            CURLOPT_TIMEOUT => 30,
-            CURLOPT_SSL_VERIFYPEER => true
-        ]);
-        
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $error = curl_error($ch);
-        
-        curl_close($ch);
-        
-        if ($error) {
-            throw new Exception('CURL Error: ' . $error);
-        }
-        
-        if ($httpCode !== 200) {
-            throw new Exception('OpenAI API Error (HTTP ' . $httpCode . '): ' . $response);
-        }
-        
-        $decoded = json_decode($response, true);
-        
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            throw new Exception('Invalid JSON response from OpenAI API');
-        }
-        
-        return $decoded;
+        require_once __DIR__ . '/LLMClient.php';
+        return LLMClient::chat($data, ['timeout' => 30, 'chave_openai' => $this->apiKey]);
     }
 
     /**

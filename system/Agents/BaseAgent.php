@@ -212,33 +212,11 @@ abstract class BaseAgent {
     }
     
     protected function makeOpenAIRequest($data) {
-        $ch = curl_init('https://api.openai.com/v1/chat/completions');
-        
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode($data),
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'Authorization: Bearer ' . $this->apiKey
-            ],
-            CURLOPT_TIMEOUT => 120,
-            CURLOPT_SSL_VERIFYPEER => true
+        require_once __DIR__ . '/../LLMClient.php';
+        return \System\LLMClient::chat($data, [
+            'timeout' => 120,
+            'tenant_id' => $this->tenantId,
+            'chave_openai' => $this->apiKey,
         ]);
-        
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $error = curl_error($ch);
-        curl_close($ch);
-        
-        if ($error) {
-            throw new \Exception('CURL Error: ' . $error);
-        }
-        
-        if ($httpCode !== 200) {
-            throw new \Exception('OpenAI API Error (HTTP ' . $httpCode . '): ' . $response);
-        }
-        
-        return json_decode($response, true);
     }
 }
