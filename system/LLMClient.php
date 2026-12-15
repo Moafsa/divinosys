@@ -21,6 +21,12 @@ class LLMClient
     const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
     const MODELO_REGEX = '/^[a-z0-9][a-z0-9._\-]*\/[a-z0-9][a-z0-9._:\-]*$/i';
 
+    /** O modelo serve para chat? (":batch" é só processamento em lote e a OpenRouter o rejeita no chat) */
+    public static function modeloUsavel(string $id): bool
+    {
+        return (bool) preg_match(self::MODELO_REGEX, $id) && !preg_match('/:batch$/i', $id);
+    }
+
     /** @var array|null cache da configuração dentro da requisição */
     private static $cfg = null;
 
@@ -40,7 +46,7 @@ class LLMClient
         $modelos = [];
         foreach (['modelo_principal', 'modelo_fallback1', 'modelo_fallback2'] as $c) {
             $m = trim((string) ($row[$c] ?? ''));
-            if ($m !== '' && preg_match(self::MODELO_REGEX, $m) && !in_array($m, $modelos, true)) $modelos[] = $m;
+            if ($m !== '' && self::modeloUsavel($m) && !in_array($m, $modelos, true)) $modelos[] = $m;
         }
         return self::$cfg = [
             'chave' => self::chaveDe($row['api_key_enc'] ?? null),

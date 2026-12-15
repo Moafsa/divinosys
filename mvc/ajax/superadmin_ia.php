@@ -33,7 +33,11 @@ function modelosDoPost(): array
     $lista = [];
     foreach (['modelo_principal', 'modelo_fallback1', 'modelo_fallback2'] as $c) {
         $m = trim((string) ($_POST[$c] ?? ''));
-        if ($m !== '' && !preg_match(\System\LLMClient::MODELO_REGEX, $m)) out(['success' => false, 'error' => 'Modelo inválido: ' . $m], 400);
+        if ($m !== '' && !\System\LLMClient::modeloUsavel($m)) {
+            out(['success' => false, 'error' => preg_match('/:batch$/i', $m)
+                ? "\"$m\" é uma variante só para processamento em lote e não funciona no chat. Escolha o mesmo modelo sem o \":batch\"."
+                : 'Modelo inválido: ' . $m], 400);
+        }
         $lista[$c] = $m;
     }
     return $lista;

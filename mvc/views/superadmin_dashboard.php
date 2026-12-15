@@ -846,6 +846,7 @@
         let iaModelos = {};
         function iaPreco(id) {
             const m = iaModelos[id];
+            if (/:batch$/i.test(id)) return '⚠ variante só para lote: não funciona no chat. Apague o ":batch" do final.';
             return m ? `entrada US$ ${m.entrada}/1M · saída US$ ${m.saida}/1M${m.visao ? ' · 🖼 imagem' : ''}` : (id ? 'modelo fora da lista atual' : '');
         }
         function iaAtualizaInfo() { [0, 1, 2].forEach(i => $('#ia-m' + i + '-info').text(iaPreco($('#ia-m' + i).val().trim()))); }
