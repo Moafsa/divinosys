@@ -1785,6 +1785,8 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
             formData.append('mesa_id', mesaSelecionada.id);
             formData.append('itens', JSON.stringify(carrinho));
             formData.append('observacao', document.getElementById('observacaoPedido').value || '');
+            // Com "Imprimir cupom" desmarcado, o servidor também não manda para as impressoras cadastradas
+            formData.append('imprimir', document.getElementById('imprimirPedido').checked ? '1' : '0');
             
             // Add customer data if provided
             if (dadosCliente) {

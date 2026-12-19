@@ -321,7 +321,9 @@ try {
             // Impressão automática nas impressoras cadastradas (nunca impede a criação do pedido)
             require_once __DIR__ . '/../../system/ImpressaoHelper.php';
             // (se o cupom já saiu no computador durante a queda de internet, não imprime de novo)
-            $impressoesAutomaticas = !empty($_POST['impresso_local']) ? 0 : \System\ImpressaoHelper::enfileirarPedido($db, $tenantId, $filialId, $pedidoId, 'garcom');
+            // (se o operador desmarcou "Imprimir cupom" na tela, não imprime em nenhuma impressora)
+            $naoImprimir = isset($_POST['imprimir']) && (string)$_POST['imprimir'] === '0';
+            $impressoesAutomaticas = (!empty($_POST['impresso_local']) || $naoImprimir) ? 0 : \System\ImpressaoHelper::enfileirarPedido($db, $tenantId, $filialId, $pedidoId, 'garcom');
             
             // Buscar dados do pedido criado
             $pedido = $db->fetch("SELECT * FROM pedido WHERE idpedido = ? AND tenant_id = ? AND filial_id = ?", [$pedidoId, $tenantId, $filialId]);
