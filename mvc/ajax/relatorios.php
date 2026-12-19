@@ -148,7 +148,7 @@ try {
                                FROM vendas_fiadas WHERE tenant_id = :t AND status <> 'pago' AND (valor_total - COALESCE(valor_pago,0)) > 0.01", [':t' => $tenantId])[0];
 
             $dep = q($db, "SELECT COALESCE(SUM(valor),0) AS v FROM lancamentos_financeiros
-                            WHERE tenant_id = :t AND filial_id = :f AND tipo_lancamento = 'despesa' AND created_at BETWEEN :i AND :e",
+                            WHERE tenant_id = :t AND filial_id = :f AND tipo_lancamento = 'despesa' AND COALESCE(data_lancamento::timestamp, created_at) BETWEEN :i AND :e",
                      $base + [':i' => $ini . ' 00:00:00', ':e' => $fim . ' 23:59:59'])[0];
 
             sair(200, ['success' => true, 'periodo' => [$ini, $fim], 'anterior' => [$iniAnt, $fimAnt],
@@ -277,14 +277,14 @@ try {
                                   FROM pagamentos_fiado pf
                                  WHERE pf.tenant_id = :t AND pf.filial_id = :f AND COALESCE(pf.data_pagamento, pf.created_at) BETWEEN :i AND :e GROUP BY 1", $pt);
             $receitasLanc = q($db, "SELECT COALESCE(SUM(valor),0) AS v FROM lancamentos_financeiros
-                                     WHERE tenant_id = :t AND filial_id = :f AND tipo_lancamento = 'receita' AND created_at BETWEEN :i AND :e", $pt)[0]['v'];
+                                     WHERE tenant_id = :t AND filial_id = :f AND tipo_lancamento = 'receita' AND COALESCE(data_lancamento::timestamp, created_at) BETWEEN :i AND :e", $pt)[0]['v'];
             $despCat = q($db, "SELECT COALESCE(c.nome, 'Sem categoria') AS categoria, COUNT(*) AS qtd, SUM(l.valor) AS valor
                                  FROM lancamentos_financeiros l LEFT JOIN categorias_financeiras c ON c.id = l.categoria_id
-                                WHERE l.tenant_id = :t AND l.filial_id = :f AND l.tipo_lancamento = 'despesa' AND l.created_at BETWEEN :i AND :e
+                                WHERE l.tenant_id = :t AND l.filial_id = :f AND l.tipo_lancamento = 'despesa' AND COALESCE(l.data_lancamento::timestamp, l.created_at) BETWEEN :i AND :e
                                 GROUP BY 1 ORDER BY valor DESC", $pt);
-            $maiores = q($db, "SELECT l.descricao, COALESCE(c.nome, 'Sem categoria') AS categoria, l.valor, l.created_at::date AS dia
+            $maiores = q($db, "SELECT l.descricao, COALESCE(c.nome, 'Sem categoria') AS categoria, l.valor, COALESCE(l.data_lancamento, l.created_at::date) AS dia
                                  FROM lancamentos_financeiros l LEFT JOIN categorias_financeiras c ON c.id = l.categoria_id
-                                WHERE l.tenant_id = :t AND l.filial_id = :f AND l.tipo_lancamento = 'despesa' AND l.created_at BETWEEN :i AND :e
+                                WHERE l.tenant_id = :t AND l.filial_id = :f AND l.tipo_lancamento = 'despesa' AND COALESCE(l.data_lancamento::timestamp, l.created_at) BETWEEN :i AND :e
                                 ORDER BY l.valor DESC LIMIT 10", $pt);
 
             // fluxo por dia: entradas (pedidos + fiado + receitas lançadas) x saídas (despesas)
@@ -300,10 +300,10 @@ try {
                            WHERE pp.tenant_id = :t AND pp.filial_id = :f AND pp.created_at BETWEEN :i AND :e AND UPPER(pp.forma_pagamento) NOT IN ('FIADO','DESCONTO') GROUP BY 1", $pt), 'd', 'entradas');
             $soma(q($db, "SELECT COALESCE(pf.data_pagamento, pf.created_at)::date AS d, SUM(pf.valor_pago) AS valor FROM pagamentos_fiado pf
                            WHERE pf.tenant_id = :t AND pf.filial_id = :f AND COALESCE(pf.data_pagamento, pf.created_at) BETWEEN :i AND :e GROUP BY 1", $pt), 'd', 'entradas');
-            $soma(q($db, "SELECT l.created_at::date AS d, SUM(l.valor) AS valor FROM lancamentos_financeiros l
-                           WHERE l.tenant_id = :t AND l.filial_id = :f AND l.tipo_lancamento = 'receita' AND l.created_at BETWEEN :i AND :e GROUP BY 1", $pt), 'd', 'entradas');
-            $soma(q($db, "SELECT l.created_at::date AS d, SUM(l.valor) AS valor FROM lancamentos_financeiros l
-                           WHERE l.tenant_id = :t AND l.filial_id = :f AND l.tipo_lancamento = 'despesa' AND l.created_at BETWEEN :i AND :e GROUP BY 1", $pt), 'd', 'saidas');
+            $soma(q($db, "SELECT COALESCE(l.data_lancamento, l.created_at::date) AS d, SUM(l.valor) AS valor FROM lancamentos_financeiros l
+                           WHERE l.tenant_id = :t AND l.filial_id = :f AND l.tipo_lancamento = 'receita' AND COALESCE(l.data_lancamento::timestamp, l.created_at) BETWEEN :i AND :e GROUP BY 1", $pt), 'd', 'entradas');
+            $soma(q($db, "SELECT COALESCE(l.data_lancamento, l.created_at::date) AS d, SUM(l.valor) AS valor FROM lancamentos_financeiros l
+                           WHERE l.tenant_id = :t AND l.filial_id = :f AND l.tipo_lancamento = 'despesa' AND COALESCE(l.data_lancamento::timestamp, l.created_at) BETWEEN :i AND :e GROUP BY 1", $pt), 'd', 'saidas');
             ksort($dia);
             $acum = 0.0;
             $serie = [];

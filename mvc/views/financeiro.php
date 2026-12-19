@@ -75,7 +75,7 @@ if ($tenant && $filial) {
     $params = [$tenant['id'], $filial['id']];
     
     if ($dataInicio && $dataFim) {
-        $whereConditions[] = "l.created_at BETWEEN ? AND ?";
+        $whereConditions[] = "COALESCE(l.data_lancamento::timestamp, l.created_at) BETWEEN ? AND ?";
         $params[] = $dataInicio . ' 00:00:00';
         $params[] = $dataFim . ' 23:59:59';
     }
@@ -110,7 +110,7 @@ if ($tenant && $filial) {
              LEFT JOIN contas_financeiras cf ON l.conta_id = cf.id
              LEFT JOIN usuarios u ON l.usuario_id = u.id
              WHERE " . implode(' AND ', $whereConditions) . "
-             ORDER BY l.created_at DESC",
+             ORDER BY COALESCE(l.data_lancamento::timestamp, l.created_at) DESC, l.created_at DESC",
             $params
         );
     } catch (Exception $e) {
@@ -166,7 +166,7 @@ if ($tenant && $filial) {
                 COUNT(*) as total_lancamentos
              FROM lancamentos_financeiros 
              WHERE tenant_id = ? AND filial_id = ?
-             AND created_at BETWEEN ? AND ?",
+             AND COALESCE(data_lancamento::timestamp, created_at) BETWEEN ? AND ?",
             [$tenant['id'], $filial['id'], $dataInicio . ' 00:00:00', $dataFim . ' 23:59:59']
         );
     } catch (Exception $e) {
@@ -231,7 +231,7 @@ try {
     )['v'] ?? 0);
     $lanc = $db->fetch(
         "SELECT COALESCE(SUM(valor) FILTER (WHERE tipo_lancamento = 'receita'), 0) AS rec, COALESCE(SUM(valor) FILTER (WHERE tipo_lancamento = 'despesa'), 0) AS des
-           FROM lancamentos_financeiros WHERE tenant_id = ? AND filial_id = ? AND created_at BETWEEN ? AND ?",
+           FROM lancamentos_financeiros WHERE tenant_id = ? AND filial_id = ? AND COALESCE(data_lancamento::timestamp, created_at) BETWEEN ? AND ?",
         [$tid, $fid, $ts, $te]
     );
     $resumoTopo['entrou'] = $entPed + $entFiado + (float)($lanc['rec'] ?? 0);
@@ -776,7 +776,7 @@ $contas = $db->fetchAll(
                                                 <tr>
                                                     <td>
                                                         <small class="text-muted">
-                                                            <?= date('d/m/Y', strtotime($lancamento['created_at'])) ?>
+                                                            <?= date('d/m/Y', strtotime($lancamento['data_lancamento'] ?: $lancamento['created_at'])) ?>
                                                         </small>
                                                     </td>
                                                     <td>

@@ -88,7 +88,7 @@ class FinancialReportHelper
                 COALESCE(SUM(CASE WHEN tipo_lancamento = 'despesa' THEN valor ELSE 0 END), 0) as despesas
              FROM lancamentos_financeiros
              WHERE tenant_id = ? AND filial_id = ?
-             AND created_at BETWEEN ? AND ?",
+             AND COALESCE(data_lancamento::timestamp, created_at) BETWEEN ? AND ?",
             [$tenantId, $filialId, $dataInicio . ' 00:00:00', $dataFim . ' 23:59:59']
         ) ?: ['receitas' => 0, 'despesas' => 0];
 
