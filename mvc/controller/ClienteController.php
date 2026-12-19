@@ -34,6 +34,8 @@ class ClienteController
                 return $this->atualizar();
             case 'buscar_por_telefone':
                 return $this->buscarPorTelefone();
+            case 'buscar_por_nome':
+                return $this->buscarPorNome();
             case 'historico_pedidos':
                 return $this->getHistoricoPedidos();
             case 'historico_pagamentos':
@@ -213,6 +215,25 @@ class ClienteController
         } catch (\Exception $e) {
             error_log("ClienteController::buscarPorTelefone - Erro: " . $e->getMessage());
             return $this->jsonResponse(['success' => false, 'message' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Autocomplete de clientes por nome (ou telefone parcial), só do estabelecimento atual
+     */
+    private function buscarPorNome()
+    {
+        try {
+            $term = trim($_GET['term'] ?? '');
+            $tenantId = $this->session->getTenant()['id'] ?? null;
+            if (mb_strlen($term) < 2 || !$tenantId) {
+                return $this->jsonResponse(['success' => true, 'clientes' => []]);
+            }
+            $clientes = $this->clienteModel->searchByNome($term, $tenantId, (int)($_GET['limit'] ?? 8));
+            return $this->jsonResponse(['success' => true, 'clientes' => $clientes]);
+        } catch (\Exception $e) {
+            error_log("ClienteController::buscarPorNome - Erro: " . $e->getMessage());
+            return $this->jsonResponse(['success' => false, 'clientes' => [], 'message' => 'Erro ao buscar clientes']);
         }
     }
 

@@ -871,6 +871,99 @@ class Cliente
     }
 
     /**
+     * Busca por nome (autocomplete) restrita aos clientes DESTE estabelecimento:
+     * quem já fez pedido, foi vinculado ao estabelecimento ou está no fiado.
+     * Cada palavra digitada precisa estar no nome (ordem livre). Só dígitos busca também pelo telefone.
+     */
+    public function searchByNome($term, $tenantId, $limit = 8)
+    {
+        try {
+            $term = trim((string)$term);
+            if ($term === '' || !$tenantId) {
+                return [];
+            }
+            $limit = max(1, min(15, (int)$limit));
+
+            $palavras = preg_split('/\s+/u', $term, -1, PREG_SPLIT_NO_EMPTY);
+            $palavras = array_slice($palavras, 0, 5);
+            $digitos = preg_replace('/\D/', '', $term);
+            $porTelefone = ($digitos !== '' && $digitos === preg_replace('/\s+/', '', $term) && strlen($digitos) >= 4);
+
+            $esc = function ($w) {
+                return '%' . addcslashes($w, '\\%_') . '%';
+            };
+
+            // --- clientes cadastrados (usuarios_globais) ---
+            $condNome = [];
+            $pUg = [];
+            if ($porTelefone) {
+                $condNome[] = "REGEXP_REPLACE(COALESCE(ug.telefone, ''), '[^0-9]', '', 'g') LIKE ?";
+                $pUg[] = '%' . $digitos . '%';
+            } else {
+                foreach ($palavras as $w) {
+                    $condNome[] = "ug.nome ILIKE ?";
+                    $pUg[] = $esc($w);
+                }
+            }
+            $sqlUg = "SELECT ug.id, ug.nome, ug.telefone, ug.email, ug.cpf, 'cliente' AS origem
+                        FROM usuarios_globais ug
+                       WHERE ug.ativo = true
+                         AND (ug.tipo_usuario = 'cliente' OR ug.tipo_usuario IS NULL OR ug.tipo_usuario = '')
+                         AND " . implode(' AND ', $condNome) . "
+                         AND (EXISTS (SELECT 1 FROM cliente_estabelecimentos ce WHERE ce.usuario_global_id = ug.id AND ce.tenant_id = ?)
+                              OR EXISTS (SELECT 1 FROM pedido p WHERE p.usuario_global_id = ug.id AND p.tenant_id = ?))
+                       ORDER BY (ug.nome ILIKE ?) DESC, ug.nome
+                       LIMIT " . ($limit * 2);
+            $paramsUg = array_merge($pUg, [$tenantId, $tenantId, addcslashes($palavras[0] ?? $term, '\\%_') . '%']);
+            $rows = $this->db->fetchAll($sqlUg, $paramsUg);
+
+            // --- clientes do fiado do estabelecimento ---
+            $condF = [];
+            $pF = [$tenantId];
+            if ($porTelefone) {
+                $condF[] = "REGEXP_REPLACE(COALESCE(f.telefone, ''), '[^0-9]', '', 'g') LIKE ?";
+                $pF[] = '%' . $digitos . '%';
+            } else {
+                foreach ($palavras as $w) {
+                    $condF[] = "f.nome ILIKE ?";
+                    $pF[] = $esc($w);
+                }
+            }
+            $sqlF = "SELECT f.id, f.nome, f.telefone, f.email, f.cpf_cnpj AS cpf, 'fiado' AS origem
+                       FROM clientes_fiado f
+                      WHERE f.tenant_id = ? AND f.nome NOT ILIKE 'Cliente Mesa%'
+                        AND " . implode(' AND ', $condF) . "
+                      ORDER BY f.nome
+                      LIMIT " . ($limit * 2);
+            $fiados = $this->db->fetchAll($sqlF, $pF);
+
+            // junta: cadastro tem prioridade; fiado só entra se o telefone/nome ainda não apareceu
+            $vistos = [];
+            $saida = [];
+            foreach ($rows as $r) {
+                $tel = preg_replace('/\D/', '', (string)($r['telefone'] ?? ''));
+                $chave = $tel !== '' ? 't' . $tel : 'n' . mb_strtolower($r['nome']);
+                if (isset($vistos[$chave])) continue;
+                $vistos[$chave] = true;
+                $saida[] = $r;
+            }
+            foreach ($fiados as $r) {
+                $tel = preg_replace('/\D/', '', (string)($r['telefone'] ?? ''));
+                $chave = $tel !== '' ? 't' . $tel : 'n' . mb_strtolower($r['nome']);
+                if (isset($vistos[$chave])) continue;
+                $vistos[$chave] = true;
+                $r['id'] = 'f-' . $r['id'];
+                $saida[] = $r;
+            }
+
+            return array_slice($saida, 0, $limit);
+        } catch (\Exception $e) {
+            error_log("Cliente::searchByNome - Erro: " . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
      * Deactivate client (soft delete)
      */
     public function deactivate($id)

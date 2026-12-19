@@ -81,7 +81,7 @@ class MobilePedidoInterface {
                     <h2 class="mp-section-title">Cliente</h2>
                     <div class="mp-card">
                         <label class="mp-label" for="mobile-cliente-nome">Nome</label>
-                        <input type="text" id="mobile-cliente-nome" class="mp-input" placeholder="Nome completo" autocomplete="off">
+                        <input type="text" id="mobile-cliente-nome" class="mp-input" placeholder="Digite o nome para buscar o cliente" autocomplete="off" data-cliente-ac data-ac-telefone="#mobile-cliente-telefone" data-ac-email="#mobile-cliente-email" data-ac-cpf="#mobile-cliente-cpf">
 
                         <label class="mp-label" for="mobile-cliente-telefone">Telefone</label>
                         <div class="mp-input-group">

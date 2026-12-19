@@ -249,6 +249,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="assets/js/cliente-autocomplete.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/cliente-autocomplete.js') ?: time() ?>"></script>
     <style>
         .pedido-header {
             background: linear-gradient(135deg, #6f42c1, #8e44ad);
@@ -865,7 +866,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Nome do Cliente (opcional)</label>
-                        <input type="text" class="form-control" id="nomeCliente" placeholder="Nome do cliente" value="<?= htmlspecialchars($pedido['cliente_nome'] ?? $pedido['cliente'] ?? '') ?>">
+                        <input type="text" class="form-control" id="nomeCliente" placeholder="Nome do cliente (digite para buscar)" autocomplete="off" data-cliente-ac data-ac-telefone="#telefoneCliente" data-ac-cpf="#clienteCpf" value="<?= htmlspecialchars($pedido['cliente_nome'] ?? $pedido['cliente'] ?? '') ?>">
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Telefone (opcional)</label>
@@ -875,7 +876,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
                                 <i class="fas fa-search"></i>
                             </button>
                         </div>
-                        <small class="text-muted">Digite o telefone (busca automática) ou clique no botão para buscar</small>
+                        <small class="text-muted">Digite o nome ou o telefone (busca automática)</small>
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Descrição</label>
@@ -1444,7 +1445,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Nome do Cliente (opcional)</label>
-                        <input type="text" class="form-control" id="nomeCliente" placeholder="Nome do cliente" value="<?= htmlspecialchars($pedido['cliente_nome'] ?? $pedido['cliente'] ?? '') ?>">
+                        <input type="text" class="form-control" id="nomeCliente" placeholder="Nome do cliente (digite para buscar)" autocomplete="off" data-cliente-ac data-ac-telefone="#telefoneCliente" data-ac-cpf="#clienteCpf" value="<?= htmlspecialchars($pedido['cliente_nome'] ?? $pedido['cliente'] ?? '') ?>">
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Telefone (opcional)</label>
@@ -1454,7 +1455,7 @@ if ($tenant && $filial && $pedido['idmesa']) {
                                 <i class="fas fa-search"></i>
                             </button>
                         </div>
-                        <small class="text-muted">Digite o telefone (busca automática) ou clique no botão para buscar</small>
+                        <small class="text-muted">Digite o nome ou o telefone (busca automática)</small>
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Descrição</label>

@@ -752,7 +752,7 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                                         <div class="col-md-6">
                                             <div class="mb-3">
                                                 <label for="clienteNome" class="form-label">Nome do Cliente</label>
-                                                <input type="text" class="form-control" id="clienteNome" placeholder="Nome completo">
+                                                <input type="text" class="form-control" id="clienteNome" placeholder="Digite o nome para buscar o cliente" autocomplete="off" data-cliente-ac data-ac-telefone="#clienteTelefone" data-ac-email="#clienteEmail" data-ac-cpf="#clienteCpf">
                                             </div>
                                         </div>
                                         <div class="col-md-6">
@@ -764,7 +764,7 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
                                                         <i class="fas fa-search"></i>
                                                     </button>
                                                 </div>
-                                                <small class="text-muted">Digite o telefone e clique em buscar para carregar dados do cliente</small>
+                                                <small class="text-muted">Digite o nome (busca na hora) ou o telefone e clique em buscar</small>
                                             </div>
                                         </div>
                                     </div>
@@ -2095,6 +2095,7 @@ $mesaSelecionada = $_GET['mesa'] ?? null;
         window.modoOperacao = <?php echo json_encode($modoOperacao); ?>;
         window.mesaPreSelecionada = <?php echo json_encode($_GET['mesa'] ?? null); ?>;
     </script>
+    <script src="assets/js/cliente-autocomplete.js?v=<?php echo @filemtime(__DIR__ . '/../../assets/js/cliente-autocomplete.js') ?: time(); ?>"></script>
     <script src="assets/js/mobile-pedido.js?v=<?php echo @filemtime(__DIR__ . '/../../assets/js/mobile-pedido.js') ?: time(); ?>"></script>
     
     <!-- Mobile Menu -->
